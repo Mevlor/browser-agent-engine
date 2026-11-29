@@ -240,6 +240,31 @@ def test_rollback_restores_previous_state_on_restore_error(
     assert calls["count"] == 2  # 第一次还原失败 → 第二次恢复回滚前备份
 
 
+def test_snapshot_names_do_not_collide_when_clock_is_frozen(
+    engine, tmp_settings, monkeypatch
+) -> None:
+    """同一毫秒连续建快照也不能撞目录。"""
+    from datetime import datetime as real_datetime
+    from types import SimpleNamespace
+
+    import app.managers.workflow_editor as editor
+
+    frozen = real_datetime(2026, 1, 1, 0, 0, 0, 0)
+    monkeypatch.setattr(editor, "datetime", SimpleNamespace(now=lambda: frozen))
+    seed(engine, tmp_settings)
+
+    info = engine.registry.get_workflow("demo/echo")
+    root = Path(info.path)
+    history_root = Path(tmp_settings.workflows_dir) / ".history"
+
+    first = editor.snapshot(history_root, "demo/echo", root, note="a", source="test")
+    second = editor.snapshot(history_root, "demo/echo", root, note="b", source="test")
+
+    assert first != second
+    assert (history_root / "demo__echo" / first).is_dir()
+    assert (history_root / "demo__echo" / second).is_dir()
+
+
 # ---------------------------- 写权限 ----------------------------
 def test_write_disabled_blocks_mutations(engine, tmp_settings) -> None:
     seed(engine, tmp_settings)

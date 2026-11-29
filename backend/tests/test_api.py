@@ -512,6 +512,26 @@ def test_rest_rollback_endpoint(client) -> None:
     assert bad.status_code == 400
 
 
+def test_rest_rollback_path_edges(client) -> None:
+    from app.mcp.server import create_workflow, update_workflow
+
+    unknown = client.post("/api/workflows/demo/none/rollback", json={"snapshot": "x"})
+    assert unknown.status_code == 404
+
+    create_workflow("demo/rb2", name="回滚边界", code=AI_WORKFLOW_CODE)
+    missing = client.post("/api/workflows/demo/rb2/rollback", json={})
+    assert missing.status_code == 422
+    empty = client.post("/api/workflows/demo/rb2/rollback", json={"snapshot": ""})
+    assert empty.status_code == 400
+
+    updated = update_workflow("demo/rb2", code=AI_WORKFLOW_V2)
+    client.put("/api/system/settings", json={"workflow_write_enabled": False})
+    blocked = client.post(
+        "/api/workflows/demo/rb2/rollback", json={"snapshot": updated["snapshot"]}
+    )
+    assert blocked.status_code == 403
+
+
 def test_failure_context_rejects_path_traversal(client) -> None:
     """任务 id 先校验再用，不能拼出截图目录之外的路径。"""
     from app.mcp.server import get_failure_context

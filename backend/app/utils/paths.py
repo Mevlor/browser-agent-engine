@@ -65,14 +65,35 @@ def find_chrome_executable(configured: str = "") -> str:
     )
 
 
+#: Windows 不允许作为文件名的设备名（不区分大小写，带扩展名同样无效）
+_WINDOWS_RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
+
+
 def is_plain_filename(value: object) -> bool:
-    """只接受单层文件名：非空、无路径分隔符、不是 . / .. ."""
+    """只接受单层文件名：非空、无路径分隔符、不是 . / .. .
+
+    同时拒绝 Windows 保留设备名与结尾的空格/点：这些名字在 Windows 上
+    要么无法创建，要么会被系统截断，落到 URL 里会指向另一个路径。
+    """
     if not isinstance(value, str):
         return False
-    name = value.strip()
+    name = value
     if not name or name in (".", ".."):
         return False
+    if name != name.strip():
+        return False
     if "/" in name or "\\" in name:
+        return False
+    if name != name.rstrip(" ."):
+        return False
+    if name.split(".")[0].upper() in _WINDOWS_RESERVED:
         return False
     return Path(name).name == name
 

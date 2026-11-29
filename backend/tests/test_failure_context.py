@@ -166,6 +166,8 @@ def test_capture_masks_url_query_and_traceback_tokens(tmp_path: Path) -> None:
         "requests.HTTPError: 401 Unauthorized\n"
         "X-Auth-Token: supersecret123\n"
         "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload\n"
+        "Cookie: sessionid=abcdef123456\n"
+        "X-Api-Key: key-abcdef123456\n"
     )
 
     snapshot = capture_failure(
@@ -182,6 +184,7 @@ def test_capture_masks_url_query_and_traceback_tokens(tmp_path: Path) -> None:
     trace = payload["error"]["traceback"]
     assert "supersecret123" not in trace
     assert "eyJhbGciOiJIUzI1NiJ9" not in trace
+    assert "abcdef123456" not in trace
     assert "X-Auth-Token=***" in trace
     # 堆栈本身保留，只是令牌被替换
     assert "requests.HTTPError" in trace

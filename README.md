@@ -549,7 +549,7 @@ python scripts/check_mcp.py --submit --profile account_a
 
 **写入规则**：
 
-- 每次写入前把整个目录复制到 `workflows/.history/<id>/<时间戳>/`，每个 Workflow 保留最近 20 份，超出自动删除最旧的；快照里的 `manifest.json` 不会被 Registry 当成新 Workflow 扫到
+- 每次写入前把整个目录复制到 `workflows/.history/<id>/<时间戳>-<短UUID>/`，每个 Workflow 保留最近 20 份，超出自动删除最旧的（按数量裁剪，不参与 `artifact_retention_days` 的按天清理）；快照里的 `manifest.json` 不会被 Registry 当成新 Workflow 扫到
 - 写入走「临时文件 + `os.replace`」，避免 Registry 的每秒扫描读到半截文件
 - 校验不通过（entry 不存在、参数模型非法等）会**恢复上一版并返回错误**，不留坏文件；恢复本身失败时会保留快照并在错误信息里给出快照名，需要人工处理
 - 内容指纹覆盖 `manifest.json`、`README.md` 与全部 `.py`，返回完整 SHA256；修改时传入旧指纹会被拒绝（409）
@@ -608,7 +608,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 175 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 46 + inspection 6 + failure 18 + editing 15） |
+| 单元测试 | 198 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 47 + inspection 6 + failure 18 + editing 16 + paths 21） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 21 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
@@ -630,6 +630,8 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 `tests/test_failure_context.py` 覆盖：六类诊断判定与顺序（登录页优先于元素缺失）、普通页面右上角「登录」按钮不误判、密码框 + 登录字样才判登录失效、仅元素类错误保存 DOM、参数口令字段打码。
 
 `tests/test_workflow_editing.py` 覆盖：创建后落盘与扫描、重复 id 拒绝、语法错误不落盘、校验失败撤销创建、更新生成快照与 diff、校验失败恢复上一版、过期指纹被拒绝、回滚恢复内容与回滚前备份、快照 manifest 不被当成新 Workflow、写权限关闭后只读仍可用。
+
+`tests/test_paths.py` 覆盖：单层文件名接受与拒绝（路径分隔符、`.`/`..`、前后空格、结尾点、Windows 保留设备名），以及目录包含判断。
 
 `tests/test_live_scheduler.py` 覆盖：真实 Chrome 下的同 Profile 排队、跨 Profile 重叠执行、执行超时。
 

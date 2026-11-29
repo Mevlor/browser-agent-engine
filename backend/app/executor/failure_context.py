@@ -86,10 +86,13 @@ _SENSITIVE_QUERY = (
     "passwd",
     "secret",
 )
-#: `token=xxx`、`X-Auth-Token: xxx`、`Authorization: Bearer xxx` 这类赋值形态
+#: `token=xxx`、`X-Auth-Token: xxx`、`Cookie: sid=xxx` 这类赋值形态
 _ASSIGNMENT = re.compile(
-    r"(?i)\b(x-auth-token|authorization|access_token|token|sig|signature|password)\b"
-    r"\s*[=:]\s*((?:bearer\s+)?[^\s,;&'\"\]}]{6,})"
+    r"(?i)\b("
+    r"x-auth-token|access_token|refresh_token|id_token|csrf_token|"
+    r"set-cookie|authorization|client_secret|app_secret|x-api-key|api_key|apikey|"
+    r"cookie|secret|token|sig|signature|password"
+    r")\b\s*[=:]\s*((?:bearer\s+)?[^\s,;&'\"\]}]{6,})"
 )
 _BEARER = re.compile(r"(?i)\bbearer\s+[a-z0-9._\-]{8,}")
 

@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -210,12 +211,9 @@ def count_diff(old: str | None, new: str | None) -> dict[str, int]:
 
 
 def _stamp() -> str:
-    from datetime import datetime
-
-    return datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+    # 毫秒时间戳 + 短 UUID：同一毫秒内连续创建快照也不会撞目录
+    return f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')[:-3]}-{uuid.uuid4().hex[:4]}"
 
 
 def _now() -> str:
-    from datetime import datetime
-
     return datetime.now().astimezone().isoformat(timespec="seconds")
