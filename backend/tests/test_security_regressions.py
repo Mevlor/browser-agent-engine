@@ -22,8 +22,12 @@ def test_token_auth_protects_task_artifacts(tmp_settings, fake_factory) -> None:
         assert client.get("/files/downloads/private.txt").status_code == 401
         assert client.get("/files/screenshots/private.png").status_code == 401
         headers = {"X-Auth-Token": "artifact-secret"}
-        assert client.get("/files/downloads/private.txt", headers=headers).text == "private"
-        assert client.get("/files/screenshots/private.png", headers=headers).content == b"not-a-real-image"
+        # An authenticated API call establishes a same-origin HttpOnly cookie so
+        # browser-native image and download requests can carry the credential.
+        assert client.get("/api/system/status", headers=headers).status_code == 200
+        assert client.cookies.get("ba_auth_token") == "artifact-secret"
+        assert client.get("/files/downloads/private.txt").text == "private"
+        assert client.get("/files/screenshots/private.png").content == b"not-a-real-image"
 
 
 def test_workflow_upload_is_bounded_before_full_read(tmp_settings, fake_factory, monkeypatch) -> None:
