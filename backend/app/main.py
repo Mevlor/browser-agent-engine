@@ -169,6 +169,10 @@ def create_app(
                     authorization = request.headers.get("authorization", "")
                     if authorization.lower().startswith("bearer "):
                         supplied = authorization[7:].strip()
+                if not supplied:
+                    # 同源浏览器资源请求（img / a / CSS）无法附加自定义请求头；
+                    # 由已认证的 API 请求建立 HttpOnly Cookie，供静态产物请求使用。
+                    supplied = request.cookies.get("ba_auth_token", "")
                 if not secrets.compare_digest(supplied, token):
                     return JSONResponse(
                         status_code=401,
@@ -177,6 +181,17 @@ def create_app(
                             "error": {"type": "Unauthorized", "message": "缺少或错误的访问令牌"},
                         },
                     )
+                response = await call_next(request)
+                response.set_cookie(
+                    key="ba_auth_token",
+                    value=token,
+                    httponly=True,
+                    secure=request.url.scheme == "https",
+                    samesite="strict",
+                    path="/",
+                    max_age=12 * 60 * 60,
+                )
+                return response
             return await call_next(request)
 
     app.include_router(profiles.router)
