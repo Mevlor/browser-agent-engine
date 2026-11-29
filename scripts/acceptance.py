@@ -478,6 +478,13 @@ def test_multi_client() -> None:
         "retry_task",
         "get_metrics",
         "cancel_task",
+        "get_system_status",
+        "pause_scheduler",
+        "resume_scheduler",
+        "clear_task_queue",
+        "delete_profile",
+        "import_workflow_archive",
+        "export_workflow_archive",
     }
     missing = sorted(expected - set(results[0]["tool_names"]))
     check(not missing, "MCP 关键工具齐全", f"缺少 {missing}" if missing else "")

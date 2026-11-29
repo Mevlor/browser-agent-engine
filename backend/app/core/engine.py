@@ -6,6 +6,7 @@ REST API 与 MCP Server 都只调用这一个对象，禁止各自实现调度�
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import platform
@@ -53,6 +54,7 @@ from ..utils.errors import (
     InspectError,
     TaskStateError,
     WorkflowConflict,
+    WorkflowImportError,
     WorkflowNotFound,
     WorkflowWriteDisabled,
     WorkflowWriteError,
@@ -657,6 +659,45 @@ class BrowserAgentEngine:
 
     def cancel_task(self, task_id: str) -> TaskInfo:
         return self.scheduler.cancel(task_id)
+
+    def delete_profile(self, profile_id: str) -> dict[str, Any]:
+        """删除 Profile 记录，保留用户数据目录（登录态不随之删除）。"""
+        profile = self.pm.delete_profile(profile_id)
+        return {
+            "success": True,
+            "profile_id": profile.id,
+            "user_data_path": profile.user_data_path,
+            "kept_data_dir": True,
+        }
+
+    def import_workflow_archive(self, filename: str, content_base64: str) -> dict[str, Any]:
+        """从 base64 内容导入 Workflow ZIP。"""
+        try:
+            data = base64.b64decode(content_base64, validate=True)
+        except Exception as exc:
+            raise WorkflowImportError(f"content_base64 不是合法的 base64: {exc}") from exc
+        return self.import_workflow(data, filename)
+
+    def export_workflow_archive(
+        self, workflow_id: str, version: str | None = None
+    ) -> dict[str, Any]:
+        """把 Workflow 导出为 ZIP，返回文件名与 base64 内容。"""
+        filename, data = self.export_workflow(workflow_id, version)
+        return {
+            "filename": filename,
+            "size": len(data),
+            "content_base64": base64.b64encode(data).decode("ascii"),
+        }
+
+    def set_scheduler_paused(self, paused: bool) -> dict[str, Any]:
+        """暂停或恢复调度。暂停期间不接受新任务、队列不出队，正在跑的跑完为止。"""
+        result = self.scheduler.pause() if paused else self.scheduler.resume()
+        self._log.warning(f"调度器{'暂停' if paused else '恢复'}: {result}")
+        return result
+
+    def clear_task_queue(self) -> dict[str, Any]:
+        """清空排队任务，只取消 QUEUED，正在执行的不动。"""
+        return self.scheduler.clear_queue()
 
     def retry_task(self, task_id: str) -> TaskInfo:
         return self.scheduler.retry(task_id)

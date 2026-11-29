@@ -30,6 +30,7 @@ from ..utils.errors import (
     ProfileDisabled,
     SchedulerDegraded,
     SchedulerNotRunning,
+    SchedulerPaused,
     TaskCancelled,
     TaskNotFound,
     TaskStateError,
@@ -120,6 +121,8 @@ class TaskScheduler:
         self._lock = threading.RLock()
         self._started = False
         self._stopping = False
+        #: 暂停后不再出队、也不再接受新提交；正在执行的任务不受影响
+        self._paused = False
 
     # ---------------------------- 生命周期 ----------------------------
     def start(self) -> int:
@@ -196,6 +199,8 @@ class TaskScheduler:
         with self._lock:
             if not self._started or self._stopping:
                 raise SchedulerNotRunning()
+            if self._paused:
+                raise SchedulerPaused()
             if self._degraded:
                 raise SchedulerDegraded(self._orphaned)
 
@@ -284,11 +289,57 @@ class TaskScheduler:
                     for item in self._running.values()
                 ],
                 "queued": {profile_id: len(queue) for profile_id, queue in self._queues.items()},
+                "queued_total": sum(len(queue) for queue in self._queues.values()),
                 "max_concurrent_profiles": self._settings.scheduler.max_concurrent_profiles,
                 "started": self._started,
+                "paused": self._paused,
                 "orphaned_threads": self._orphaned,
                 "degraded": self._degraded,
             }
+
+    # ---------------------------- 暂停 / 恢复 / 清队列 ----------------------------
+    def pause(self) -> dict:
+        """暂停调度：队列停止出队，也不再接受新提交；正在执行的任务跑完为止。"""
+        with self._lock:
+            if not self._started or self._stopping:
+                raise SchedulerNotRunning()
+            self._paused = True
+            queued = sum(len(queue) for queue in self._queues.values())
+            running = len(self._running)
+        self._log.warning(f"调度器已暂停（排队 {queued} 个，运行中 {running} 个继续执行）")
+        return {"paused": True, "queued": queued, "running": running}
+
+    def resume(self) -> dict:
+        """恢复调度，为仍有排队任务的 Profile 重建 worker。"""
+        with self._lock:
+            if not self._started or self._stopping:
+                raise SchedulerNotRunning()
+            self._paused = False
+            for profile_id, queue in self._queues.items():
+                if queue:
+                    self._ensure_worker(profile_id)
+            queued = sum(len(queue) for queue in self._queues.values())
+        self._log.warning(f"调度器已恢复（待执行 {queued} 个）")
+        return {"paused": False, "queued": queued}
+
+    def clear_queue(self) -> dict:
+        """清空排队任务，只动 QUEUED 状态；正在执行的不受影响。"""
+        with self._lock:
+            if not self._started or self._stopping:
+                raise SchedulerNotRunning()
+            pending = {profile_id: list(queue) for profile_id, queue in self._queues.items() if queue}
+            self._queues.clear()
+
+        cancelled: list[str] = []
+        for task_ids in pending.values():
+            for task_id in task_ids:
+                try:
+                    self._tm.mark_cancelled(task_id, "排队任务已被手动清空")
+                except TaskStateError:
+                    continue
+                cancelled.append(task_id)
+        self._log.warning(f"清空排队任务: {len(cancelled)} 个")
+        return {"cancelled": len(cancelled), "task_ids": cancelled[:50]}
 
     # ---------------------------- 配置热更新 ----------------------------
     def set_max_concurrency(self, limit: int) -> bool:
@@ -322,17 +373,28 @@ class TaskScheduler:
                 self._tm.mark_queued(task_id)
             except TaskStateError:
                 pass
-            worker = self._workers.get(profile_id)
-            if worker is None or not worker.is_alive():
-                thread = threading.Thread(
-                    target=self._worker, args=(profile_id,), name=f"scheduler-{profile_id}", daemon=True
-                )
-                self._workers[profile_id] = thread
-                thread.start()
+            self._ensure_worker(profile_id)
+
+    def _ensure_worker(self, profile_id: str) -> None:
+        """确保该 Profile 有 worker 在跑（暂停期间不启动）。调用方需持有 _lock。"""
+        if self._paused or self._stopping:
+            return
+        worker = self._workers.get(profile_id)
+        if worker is not None and worker.is_alive():
+            return
+        thread = threading.Thread(
+            target=self._worker, args=(profile_id,), name=f"scheduler-{profile_id}", daemon=True
+        )
+        self._workers[profile_id] = thread
+        thread.start()
 
     def _worker(self, profile_id: str) -> None:
         while True:
             with self._lock:
+                if self._paused:
+                    # 暂停：不碰队列，直接退出线程；resume 时重建
+                    self._workers.pop(profile_id, None)
+                    return
                 queue = self._queues.get(profile_id)
                 if self._stopping or not queue:
                     if queue is not None and not queue:

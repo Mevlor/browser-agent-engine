@@ -279,6 +279,26 @@ class ProfileManager:
         self._log.info(f"创建 Profile: {result.id} (port={result.port}, dir={result.user_data_path})")
         return result
 
+    def delete_profile(self, profile_id: str) -> ProfileConfig:
+        """删除 Profile 记录；用户数据目录保留，避免误删登录态。"""
+        profile = self.get_profile(profile_id)
+        status = self.get_profile_status(profile_id)
+        if status.status.value in ("RUNNING", "STARTING", "STOPPING"):
+            raise ProfileConflict(f"请先关闭 {profile_id} 的浏览器再删除")
+
+        with self.db.session() as session:
+            record = session.get(ProfileRecord, profile_id)
+            if record is None:
+                raise ProfileNotFound(profile_id)
+            session.delete(record)
+            session.flush()
+
+        self._invalidate_status(profile_id)
+        self._log.warning(
+            f"删除 Profile: {profile_id}（用户数据目录保留: {profile.user_data_path}）"
+        )
+        return profile
+
     def update_profile(
         self,
         profile_id: str,

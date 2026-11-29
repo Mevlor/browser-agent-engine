@@ -7,9 +7,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
+from pydantic import Field
 
 from ..core.engine import ENGINE_VERSION, BrowserAgentEngine
 
@@ -17,9 +18,24 @@ mcp_server = MCPServer(
     name="browser-agent-engine",
     version=ENGINE_VERSION,
     instructions=(
-        "本地多 Profile 浏览器自动化引擎。先用 list_profiles / list_workflows 了解可用资源，"
-        "再用 submit_task 提交任务，通过 get_task_status 轮询状态，get_task_result 获取结果与产物。"
-        "同一 Profile 的任务会自动排队，不同 Profile 可并发执行。"
+        "本地多 Profile 浏览器自动化引擎，一个进程内只有一套调度，REST 与本 MCP 共用同一份数据。\n"
+        "\n"
+        "基本用法：list_profiles / list_workflows 了解资源 → submit_task 提交（返回 task_id）→ "
+        "get_task_status 轮询到终态 → get_task_result 取结果、截图与产物。"
+        "同一 Profile 的任务串行排队，不同 Profile 可并发。\n"
+        "\n"
+        "排查失败：get_task_logs 看执行到哪一步 → get_failure_context 看诊断。"
+        "先看 diagnosis.code：auth_expired 表示登录态失效，改选择器没有意义；"
+        "只有 selector_not_found 才值得按 dom_url 重新确认页面结构。"
+        "get_metrics 用来看哪个 Workflow 失败率最高。\n"
+        "\n"
+        "编写或修复 Workflow：inspect_page 打开真实页面拿元素与推荐 XPath（每次最多 80 个元素）→ "
+        "get_workflow_source 读现有代码与 digest → create_workflow / update_workflow（把 digest 作为 "
+        "expected_sha256 传入，防止和别的会话互相覆盖）→ submit_task 或 retry_task 验证 → "
+        "仍失败就 rollback_workflow 回到上一版。每次写入都会自动快照，保留 20 份。\n"
+        "\n"
+        "调度控制：准备改一批代码前用 pause_scheduler 暂停（正在跑的任务会跑完），改完 resume_scheduler；"
+        "clear_task_queue 只清 QUEUED，不动运行中的任务；get_system_status 看队列、暂停与降级状态。"
     ),
 )
 
@@ -62,13 +78,65 @@ def stop_profile(profile_id: str) -> dict[str, Any]:
     return get_engine_ref().stop_profile(profile_id)
 
 
+@mcp_server.tool()
+def create_profile(
+    profile_id: Annotated[
+        str, Field(description="Profile ID：小写字母/数字/下划线/中划线，如 account_d")
+    ],
+    port: Annotated[int, Field(description="Chrome 调试端口，1024-65535，每个 Profile 必须不同")],
+    name: Annotated[str, Field(description="展示名称，留空时用 profile_id")] = "",
+    user_data_path: Annotated[
+        str | None,
+        Field(description="用户数据目录；不填用 profiles/<profile_id>，指向已有目录会接管登录态"),
+    ] = None,
+) -> dict[str, Any]:
+    """新建 Profile（一个独立的 Chrome 用户数据目录）。
+
+    port 是调试端口，1024-65535，每个 Profile 必须不同。
+    user_data_path 不填则用 `profiles/<profile_id>`；指向已有目录时会接管其中的登录态。
+    """
+    return get_engine_ref().create_profile(
+        {"id": profile_id, "name": name, "port": port, "user_data_path": user_data_path}
+    )
+
+
+@mcp_server.tool()
+def update_profile(
+    profile_id: Annotated[str, Field(description="要修改的 Profile ID，ID 本身不可改")],
+    name: Annotated[str | None, Field(description="新名称；不传表示不改")] = None,
+    port: Annotated[
+        int | None, Field(description="新调试端口；浏览器运行中会被拒绝，需要先 stop_profile")
+    ] = None,
+    enabled: Annotated[
+        bool | None, Field(description="是否启用；停用后提交任务会被拒绝")
+    ] = None,
+) -> dict[str, Any]:
+    """修改 Profile 的名称 / 端口 / 启用状态。ID 不可改；改端口前必须先关闭浏览器。"""
+    payload = {key: value for key, value in (("name", name), ("port", port), ("enabled", enabled)) if value is not None}
+    return get_engine_ref().update_profile(profile_id, payload)
+
+
+@mcp_server.tool()
+def delete_profile(profile_id: str) -> dict[str, Any]:
+    """删除 Profile 记录。**用户数据目录会保留**，避免误删登录态；需要清理请手动处理目录。
+
+    浏览器处于运行/启动/停止中时会被拒绝，请先调用 stop_profile。
+    """
+    return get_engine_ref().delete_profile(profile_id)
+
+
 # ---------------------------- 页面检查 ----------------------------
 @mcp_server.tool()
 def inspect_page(
-    profile: str,
-    url: str,
-    wait_for: str | None = None,
-    max_elements: int = 80,
+    profile: Annotated[str, Field(description="用哪个 Profile 的浏览器打开；该 Profile 正在跑任务时会被拒绝")],
+    url: Annotated[str, Field(description="http/https 地址；也能打开本机与内网服务")],
+    wait_for: Annotated[
+        str | None,
+        Field(description="等某个元素出现再抓取，支持裸 XPath（//div）或 css: 前缀；最多等 20 秒"),
+    ] = None,
+    max_elements: Annotated[
+        int, Field(description="返回的元素上限（1-200），默认 80；超出会截断并标记 truncated")
+    ] = 80,
 ) -> dict[str, Any]:
     """打开页面并返回可交互元素（含推荐的 XPath 与 CSS），用于编写或修复 Workflow。
 
@@ -110,16 +178,39 @@ def get_workflow_source(workflow_id: str, version: str | None = None) -> dict[st
 
 @mcp_server.tool()
 def create_workflow(
-    workflow_id: str,
-    name: str,
-    code: str,
-    category: str = "",
-    description: str = "",
-    version: str = "1.0.0",
-    params: dict[str, Any] | None = None,
-    readme: str | None = None,
-    timeout: int | None = None,
-    max_runtime: int | None = None,
+    workflow_id: Annotated[
+        str, Field(description="小写字母/数字/下划线/中划线，可用 / 分层，如 ecommerce/export_orders_v2")
+    ],
+    name: Annotated[str, Field(description="展示名称；留空时用 workflow_id")],
+    code: Annotated[
+        str,
+        Field(
+            description=(
+                "workflow.py 的内容，必须定义 execute(tab, params, context)；"
+                "tab.get(url) 失败返回 False 不抛异常，要显式判断；长循环里调 context.check_cancelled()"
+            )
+        ),
+    ],
+    category: Annotated[str, Field(description="分类，留空时取 id 的第一段")] = "",
+    description: Annotated[str, Field(description="一句话说明，后台列表会展示")] = "",
+    version: Annotated[str, Field(description="形如 1.0.0")] = "1.0.0",
+    params: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description=(
+                '参数定义，形如 {"start_date": {"type": "string", "required": true}}；'
+                "type 取值 string/integer/number/boolean/array/object，"
+                "可用 required/default/pattern/minimum/maximum/choices/min_length/max_length"
+            )
+        ),
+    ] = None,
+    readme: Annotated[str | None, Field(description="README.md 内容，可选")] = None,
+    timeout: Annotated[
+        int | None, Field(description="默认空闲超时（秒），心跳可续；不填用系统默认")
+    ] = None,
+    max_runtime: Annotated[
+        int | None, Field(description="绝对运行上限（秒），心跳不能突破；不填表示不限制")
+    ] = None,
 ) -> dict[str, Any]:
     """新建 Workflow（写入 workflows/<id>/，校验失败自动撤销）。
 
@@ -142,12 +233,23 @@ def create_workflow(
 
 @mcp_server.tool()
 def update_workflow(
-    workflow_id: str,
-    code: str | None = None,
-    manifest: dict[str, Any] | None = None,
-    readme: str | None = None,
-    note: str = "",
-    expected_sha256: str | None = None,
+    workflow_id: Annotated[str, Field(description="要修改的 Workflow ID")],
+    code: Annotated[str | None, Field(description="新的 workflow.py 全文；不传表示不改代码")] = None,
+    manifest: Annotated[
+        dict[str, Any] | None,
+        Field(description="新的 manifest 对象（不是字符串）；不传表示不改参数定义与版本"),
+    ] = None,
+    readme: Annotated[str | None, Field(description="新的 README 内容；不传表示不改")] = None,
+    note: Annotated[str, Field(description="改动说明，会写进快照 meta，方便以后回溯")] = "",
+    expected_sha256: Annotated[
+        str | None,
+        Field(
+            description=(
+                "get_workflow_source 返回的 digest。传入后若磁盘内容已变会返回 409，"
+                "需要重新读取再改；不传则直接覆盖"
+            )
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """修改 Workflow：写入前自动快照，校验失败自动恢复上一版。
 
@@ -176,15 +278,53 @@ def rollback_workflow(workflow_id: str, snapshot: str) -> dict[str, Any]:
     return get_engine_ref().rollback_workflow(workflow_id, snapshot)
 
 
+@mcp_server.tool()
+def export_workflow_archive(
+    workflow_id: Annotated[str, Field(description="要导出的 Workflow ID")],
+    version: Annotated[
+        str | None, Field(description="指定版本；不传导出最高版本")
+    ] = None,
+) -> dict[str, Any]:
+    """把 Workflow 导出成 ZIP，返回文件名、字节数与 base64 内容。
+
+    内容可以直接存盘或转给另一个实例导入；不传 version 时导出最高版本。
+    """
+    return get_engine_ref().export_workflow_archive(workflow_id, version)
+
+
+@mcp_server.tool()
+def import_workflow_archive(
+    filename: Annotated[str, Field(description="文件名，需以 .zip 结尾，仅用于提示与解压校验")],
+    content_base64: Annotated[
+        str, Field(description="ZIP 文件的 base64 内容，解码后不超过 20MB")
+    ],
+) -> dict[str, Any]:
+    """从 base64 编码的 ZIP 内容导入 Workflow。
+
+    filename 只用于报错提示，需以 .zip 结尾；压缩包内必须包含 manifest.json，
+    体积上限与 REST 导入一致（20MB）。
+    """
+    return get_engine_ref().import_workflow_archive(filename, content_base64)
+
+
 # ---------------------------- Task ----------------------------
 @mcp_server.tool()
 def submit_task(
-    workflow: str,
-    profile: str,
-    params: dict[str, Any] | None = None,
-    workflow_version: str | None = None,
-    timeout: int | None = None,
-    max_runtime: int | None = None,
+    workflow: Annotated[str, Field(description="Workflow ID，如 ecommerce/export_orders")],
+    profile: Annotated[str, Field(description="Profile ID，如 account_a；该 Profile 上的任务串行执行")],
+    params: Annotated[
+        dict[str, Any] | None,
+        Field(description="按 Workflow manifest 的 params 严格校验：缺必填、类型不符、多余字段都会被拒"),
+    ] = None,
+    workflow_version: Annotated[
+        str | None, Field(description="留空时取版本号最高的那个版本")
+    ] = None,
+    timeout: Annotated[
+        int | None, Field(description="空闲超时（秒）：心跳可以把它往后推，0 表示不限制")
+    ] = None,
+    max_runtime: Annotated[
+        int | None, Field(description="绝对运行上限（秒）：心跳也不能突破，0 表示不限制")
+    ] = None,
 ) -> dict[str, Any]:
     """提交任务。参数在提交时按 manifest 校验，返回 task_id 与初始状态。
 
@@ -203,8 +343,15 @@ def submit_task(
 
 
 @mcp_server.tool()
-def get_task_status(task_id: str) -> dict[str, Any]:
-    """查询任务状态、耗时、错误信息。"""
+def get_task_status(
+    task_id: Annotated[str, Field(description="任务 ID，submit_task 返回的 task_id")],
+) -> dict[str, Any]:
+    """查询任务状态、耗时、错误信息。
+
+    返回 task_id / workflow / workflow_version / profile / status / attempts /
+    duration_seconds / error。status 取值：PENDING、QUEUED、RUNNING、SUCCESS、
+    FAILED、CANCELLED、TIMEOUT；后四种是终态。
+    """
     task = get_engine_ref().get_task(task_id)
     return {
         "task_id": task.id,
@@ -219,24 +366,47 @@ def get_task_status(task_id: str) -> dict[str, Any]:
 
 
 @mcp_server.tool()
-def get_task_result(task_id: str) -> dict[str, Any]:
-    """获取任务结果：result 数据、失败信息、截图与下载文件清单。"""
+def get_task_result(
+    task_id: Annotated[str, Field(description="任务 ID")],
+) -> dict[str, Any]:
+    """获取任务结果：result 数据、失败信息、截图与下载文件清单。
+
+    返回 task_id / status / success / result（Workflow 的返回值，含 data 与 files）/
+    error（失败摘要，多行：消息、URL、截图文件名、诊断）/ error_type / duration_seconds /
+    screenshots 与 files（都是带 url 的清单，url 里已带短期签名，可直接下载）。
+    """
     return get_engine_ref().get_task_result(task_id)
 
 
 @mcp_server.tool()
-def get_failure_context(task_id: str) -> dict[str, Any]:
+def get_failure_context(
+    task_id: Annotated[str, Field(description="失败任务的 ID")],
+) -> dict[str, Any]:
     """获取失败任务的现场：诊断分类、堆栈、参数、DOM 与截图地址。
 
-    先看 diagnosis.code 再决定是否改代码：
-    auth_expired 表示登录态失效，改选择器没有意义；
-    只有 selector_not_found 才值得按 dom_url 重新确认页面结构。
+    返回 available / url / title / error（type、message、traceback）/ params（口令字段已打码）/
+    diagnosis（code、confidence、hint、advice）/ screenshot 与 screenshot_url / dom_file 与 dom_url
+    （只在元素类错误时存在）。
+
+    diagnosis.code 六种取值，先看它再决定动不动手：
+    - selector_not_found：选择器失效，值得用 inspect_page 重新看页面
+    - auth_expired：登录态失效，改代码没用，让用户重新登录
+    - navigation_failed：页面没打开，先核对 URL 与网络
+    - business_error：Workflow 自己抛的业务异常，先核对参数
+    - browser_error：浏览器连接异常，先重启 Profile
+    - unknown：原因不明，不要自动改代码
     """
     return get_engine_ref().get_failure_context(task_id)
 
 
 @mcp_server.tool()
-def get_task_logs(task_id: str, limit: int = 200, level: str | None = None) -> dict[str, Any]:
+def get_task_logs(
+    task_id: Annotated[str, Field(description="任务 ID")],
+    limit: Annotated[int, Field(description="最多返回多少条（1-500），按时间正序")] = 200,
+    level: Annotated[
+        str | None, Field(description="只看某个级别：INFO / WARNING / ERROR，不填返回全部")
+    ] = None,
+) -> dict[str, Any]:
     """读取任务日志（按时间正序，最多 limit 条）。
 
     level 可选 INFO / WARNING / ERROR。排查失败时先看这里，
@@ -268,10 +438,13 @@ def cancel_task(task_id: str) -> dict[str, Any]:
 
 @mcp_server.tool()
 def list_tasks(
-    profile: str | None = None,
-    workflow: str | None = None,
-    status: str | None = None,
-    limit: int = 20,
+    profile: Annotated[str | None, Field(description="按 Profile 过滤")] = None,
+    workflow: Annotated[str | None, Field(description="按 Workflow ID 过滤")] = None,
+    status: Annotated[
+        str | None,
+        Field(description="按状态过滤：PENDING/QUEUED/RUNNING/SUCCESS/FAILED/CANCELLED/TIMEOUT"),
+    ] = None,
+    limit: Annotated[int, Field(description="最多返回多少条（最近优先）")] = 20,
 ) -> list[dict[str, Any]]:
     """按条件查询任务列表（最近优先）。"""
     tasks = get_engine_ref().list_tasks(
@@ -280,12 +453,53 @@ def list_tasks(
     return [task.model_dump(mode="json") for task in tasks]
 
 
+# ---------------------------- 调度控制 ----------------------------
 @mcp_server.tool()
-def get_metrics(days: int = 7, top_errors: int = 5, workflow_limit: int = 20) -> dict[str, Any]:
+def pause_scheduler() -> dict[str, Any]:
+    """暂停调度：队列停止出队，新任务提交会被拒绝，正在执行的任务跑完为止。
+
+    用于「先停一下，我把 Workflow 改完再放行」。暂停后队列里的任务仍是 QUEUED，
+    恢复后按原顺序继续执行，不会丢。
+    """
+    return get_engine_ref().set_scheduler_paused(True)
+
+
+@mcp_server.tool()
+def resume_scheduler() -> dict[str, Any]:
+    """恢复调度，排队任务继续执行。"""
+    return get_engine_ref().set_scheduler_paused(False)
+
+
+@mcp_server.tool()
+def clear_task_queue() -> dict[str, Any]:
+    """清空排队任务：只取消 QUEUED 状态的任务，正在执行的不受影响。
+
+    返回被取消的数量与 task_id 列表（最多 50 个）。这是不可撤销操作。
+    """
+    return get_engine_ref().clear_task_queue()
+
+
+@mcp_server.tool()
+def get_metrics(
+    days: Annotated[int, Field(description="统计最近多少天（1-365）")] = 7,
+    top_errors: Annotated[int, Field(description="每个 Workflow 返回前 N 个错误类型")] = 5,
+    workflow_limit: Annotated[int, Field(description="最多返回多少个 Workflow")] = 20,
+) -> dict[str, Any]:
     """按 Workflow 聚合成功率、P50/P95 与错误 Top，用于判断先修哪个。"""
     return get_engine_ref().get_metrics(
         days=days, top_errors=top_errors, workflow_limit=workflow_limit
     )
+
+
+# ---------------------------- 系统 ----------------------------
+@mcp_server.tool()
+def get_system_status() -> dict[str, Any]:
+    """系统体检：调度器队列/暂停/降级/孤立线程、Profile 概况、Workflow 统计、任务计数、CPU 与内存、鉴权是否开启。
+
+    排查「任务一直排队」「提交被拒」这类问题时先看这里：
+    paused 为真表示调度暂停，degraded 为真表示孤立线程超限。
+    """
+    return get_engine_ref().get_system_status()
 
 
 #: 挂载到 FastAPI 的子应用（路径前缀由 main.py 的 mount 决定）

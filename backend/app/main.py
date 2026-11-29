@@ -36,6 +36,7 @@ from .utils.errors import (
     ProfileNotFound,
     SchedulerDegraded,
     SchedulerNotRunning,
+    SchedulerPaused,
     TaskNotFound,
     TaskStateError,
     WorkflowDisabled,
@@ -90,7 +91,7 @@ ERROR_STATUS: tuple[tuple[tuple[type[Exception], ...], int], ...] = (
         409,
     ),
     ((WorkflowWriteDisabled,), 403),
-    ((SchedulerNotRunning, SchedulerDegraded), 503),
+    ((SchedulerNotRunning, SchedulerDegraded, SchedulerPaused), 503),
     (
         (
             WorkflowParamError,

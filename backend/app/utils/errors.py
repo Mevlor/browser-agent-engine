@@ -202,6 +202,13 @@ class SchedulerDegraded(BrowserAgentError):
         )
 
 
+class SchedulerPaused(BrowserAgentError):
+    """调度器已暂停：不再接受新任务，队列也不会出队。"""
+
+    def __init__(self):
+        super().__init__("调度器已暂停，暂不接受新任务；恢复后再提交")
+
+
 class SchedulerNotRunning(BrowserAgentError):
     def __init__(self, message: str = "调度器未启动或正在停止"):
         super().__init__(message)

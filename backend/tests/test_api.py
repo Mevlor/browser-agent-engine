@@ -512,6 +512,88 @@ def test_rest_rollback_endpoint(client) -> None:
     assert bad.status_code == 400
 
 
+def test_scheduler_pause_clear_and_resume(client) -> None:
+    from app.mcp.server import (
+        clear_task_queue,
+        get_system_status,
+        pause_scheduler,
+        resume_scheduler,
+    )
+
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+
+    paused = pause_scheduler()
+    assert paused["paused"] is True
+    assert get_system_status()["scheduler"]["paused"] is True
+
+    # 暂停期间新提交被拒
+    denied = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/sleep", "profile": "account_a", "params": {"seconds": 1}},
+    )
+    assert denied.status_code == 503
+
+    resume_scheduler()
+    # 第一个任务占住 Profile 的 worker，第二个排队；清队列只应命中排队的那个
+    first = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/sleep", "profile": "account_a", "params": {"seconds": 3}},
+    ).json()
+    queued = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/sleep", "profile": "account_a", "params": {"seconds": 30}},
+    ).json()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if client.get(f"/api/tasks/{first['task_id']}").json()["task"]["status"] == "RUNNING":
+            break
+        time.sleep(0.05)
+    pause_scheduler()
+
+    cleared = clear_task_queue()
+    assert cleared["cancelled"] == 1
+    assert queued["task_id"] in cleared["task_ids"]
+    assert client.get(f"/api/tasks/{queued['task_id']}").json()["task"]["status"] == "CANCELLED"
+    assert client.get(f"/api/tasks/{first['task_id']}").json()["task"]["status"] != "CANCELLED"
+
+    # 恢复后调度恢复正常
+    resume_scheduler()
+    assert get_system_status()["scheduler"]["paused"] is False
+    assert wait_task(client, first["task_id"])["status"] == "SUCCESS"
+
+
+def test_profile_delete_keeps_data_dir(client) -> None:
+    from pathlib import Path
+
+    from app.mcp.server import create_profile, delete_profile, get_profile_status
+
+    create_profile("account_z", 9899, name="待删除")
+    assert get_profile_status("account_z")["status"] == "STOPPED"
+
+    result = delete_profile("account_z")
+    assert result["kept_data_dir"] is True
+    assert Path(result["user_data_path"]).is_dir()
+    assert client.get("/api/profiles/account_z").status_code == 404
+
+
+def test_workflow_import_export_via_mcp(client, tmp_settings) -> None:
+    import shutil
+
+    from app.mcp.server import export_workflow_archive, import_workflow_archive
+
+    exported = export_workflow_archive("demo/echo")
+    assert exported["filename"].endswith(".zip")
+    assert exported["size"] > 0
+
+    # 导入不覆盖已有目录，先把目标目录删掉再导回
+    shutil.rmtree(Path(tmp_settings.workflows_dir) / "demo" / "echo")
+    client.post("/api/workflows/rescan")
+
+    imported = import_workflow_archive("demo_echo.zip", exported["content_base64"])
+    assert imported["id"] == "demo/echo"
+    assert client.get("/api/workflows/demo/echo").status_code == 200
+
+
 def test_rest_rollback_path_edges(client) -> None:
     from app.mcp.server import create_workflow, update_workflow
 
