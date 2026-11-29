@@ -130,11 +130,11 @@ class Settings(BaseModel):
     def to_json(self, *, mask_secrets: bool = False) -> dict[str, Any]:
         data = self.model_dump(mode="json", exclude={"config_path"})
         server = data.get("server")
-        if isinstance(server, dict):
+        if mask_secrets and isinstance(server, dict):
+            # 只在展示时回显「是否已配置」，不把令牌本身发给调用方，也不写进配置文件
             token = str(server.get("auth_token") or "")
             server["auth_token_set"] = bool(token)
-            if mask_secrets and token:
-                # 只回显「已配置」，不把令牌本身发给调用方
+            if token:
                 server["auth_token"] = "***"
         return data
 
@@ -190,4 +190,5 @@ def save_settings(settings: Settings, path: str | Path | None = None) -> Path:
     ensure_dir(target.parent)
     with target.open("w", encoding="utf-8") as f:
         json.dump(settings.to_json(), f, ensure_ascii=False, indent=2)
+        f.write("\n")
     return target

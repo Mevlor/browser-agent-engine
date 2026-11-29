@@ -744,6 +744,14 @@ def test_restart_settings_are_persisted(client, tmp_settings) -> None:
     assert fresh.storage.log_retention_days == 3
     assert fresh.server.port == 8123
 
+    # 展示用的字段不能落进配置文件
+    raw = json.loads(tmp_settings.config_path.read_text(encoding="utf-8"))
+    assert "auth_token_set" not in raw["server"]
+
+    # 展示用的字段不能落进配置文件
+    raw = json.loads(tmp_settings.config_path.read_text(encoding="utf-8"))
+    assert "auth_token_set" not in raw["server"]
+
 
 def test_files_require_signature_when_token_set(tmp_settings, fake_factory) -> None:
     from pathlib import Path

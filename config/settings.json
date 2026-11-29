@@ -3,8 +3,7 @@
     "host": "127.0.0.1",
     "port": 8000,
     "auth_token": "",
-    "allow_remote": false,
-    "auth_token_set": false
+    "allow_remote": false
   },
   "scheduler": {
     "max_concurrent_profiles": 3,
