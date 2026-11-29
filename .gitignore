@@ -32,3 +32,8 @@ frontend/vite.config.d.ts
 
 # 本地工作区数据（编辑器/助手状态）
 .workbuddy/
+
+# 经验库内容：使用者的个人经验不进公开仓库，只提交格式说明与示例
+knowledge/*.md
+!knowledge/README.md
+!knowledge/_example.md

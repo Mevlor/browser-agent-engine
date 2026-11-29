@@ -29,6 +29,7 @@ from ..executor.drission_executor import DrissionExecutor
 from ..executor.inspection import inspect_page as _inspect_page
 from ..managers.profile_manager import ProfileManager
 from ..managers.task_manager import TaskManager
+from ..managers import knowledge
 from ..managers.workflow_package import export_workflow_zip, import_workflow_zip
 from ..managers.workflow_editor import (
     HISTORY_DIR,
@@ -810,6 +811,38 @@ class BrowserAgentEngine:
                 # 篡改过的现场文件不能拿来拼 URL
                 data.pop(field, None)
         return data
+
+    # ---------------------------- 经验库 ----------------------------
+    def list_knowledge(self) -> list[dict[str, Any]]:
+        """列出经验库全部条目（标题、标签、来源主题）。"""
+        return knowledge.list_entries(self.settings.knowledge_dir)
+
+    def get_knowledge(
+        self, scope: str | None = None, query: str | None = None, limit: int = 10
+    ) -> list[dict[str, Any]]:
+        """按主题读全文，或按关键词搜条目。"""
+        root = self.settings.knowledge_dir
+        if query:
+            return knowledge.search(root, query, scope=scope, limit=limit)
+        if scope:
+            return knowledge.read_scope(root, scope)
+        return knowledge.list_entries(root)
+
+    def remember_knowledge(
+        self,
+        scope: str,
+        content: str,
+        title: str | None = None,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """追加或更新一条经验。同标题视为更新。"""
+        return knowledge.remember(
+            self.settings.knowledge_dir, scope, content, title=title, tags=tags
+        )
+
+    def knowledge_hints(self, text: str, limit: int = 3) -> list[dict[str, Any]]:
+        """根据上下文文本匹配经验条目。"""
+        return knowledge.hints_for(self.settings.knowledge_dir, text, limit=limit)
 
     # ---------------------------- 页面检查 ----------------------------
     def inspect_page(

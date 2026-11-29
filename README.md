@@ -73,7 +73,7 @@ Browser Agent Engine/
 │   │   ├── scheduler/task_scheduler.py # Profile 队列 + 全局并发 + 超时取消
 │   │   ├── executor/drission_executor.py # Tab 交付、按 ID 执行、结果归一化
 │   │   ├── api/                        # FastAPI 路由（profiles/workflows/tasks/results/system）
-│   │   ├── mcp/server.py               # MCP Server（30 个工具，挂载在 /mcp）
+│   │   ├── mcp/server.py               # MCP Server（33 个工具，挂载在 /mcp）
 │   │   ├── models/                     # Profile / Workflow / Task / API 数据模型
 │   │   ├── main.py                     # FastAPI 入口（lifespan 创建唯一 Engine）
 │   │   └── utils/                      # 日志、路径、异常、清理
@@ -540,8 +540,18 @@ python scripts/check_mcp.py --submit --profile account_a
 | `get_task_logs` / `retry_task` / `get_metrics` | 读日志（可按级别过滤）、复用原参数重跑、按 Workflow 看成功率与错误 Top |
 | `pause_scheduler` / `resume_scheduler` / `clear_task_queue` | 暂停调度（拒新任务、队列停止出队）、恢复、清空排队任务（不动运行中） |
 | `get_system_status` | 调度器队列 / 暂停 / 降级 / 孤立线程、Profile 概况、CPU 与内存、鉴权状态 |
+| `list_knowledge` / `get_knowledge` / `remember` | 经验库读写：个人习惯、平台知识、踩过的坑；部分工具返回值会自动附 `knowledge_hints` |
 
-工具总数 30 个，签名里的参数都带 `description`，MCP 客户端会直接展示。
+工具总数 33 个，签名里的参数都带 `description`，MCP 客户端会直接展示。
+
+### 经验库（knowledge/）
+
+存放**使用者自己的**经验：个人习惯、平台知识、调试教训、业务规则。内容由使用过程中沉淀，不预填；项目的技术约定写在本 README，不放进去。
+
+- 格式：每个主题一个 `.md`（scope 即文件名），条目用 `## 标题` 分段，可选一行 `tags: [...]`，详见 `knowledge/README.md`
+- 读写：`list_knowledge` / `get_knowledge(scope?, query?)` / `remember(scope, content, title?, tags?)`；同标题会被更新
+- 自动附带：`get_failure_context`、`inspect_page`、`get_workflow_source`、`update_workflow` 的返回值会带 `knowledge_hints`（按上下文匹配到的相关条目），供参考、不强制使用
+- 隐私：`knowledge/*.md` 不进 git（只有 `README.md` 与 `_example.md` 提交），个人经验不会随公开仓库外泄；跨机器迁移时手动拷贝该目录
 
 `inspect_page` 的选择器规则：`id` > `name` > `data-*` > `aria-label` > 精确文字；不使用 `//div[3]/div[2]` 这类位置路径，也不会把哈希 class（`css-xxx`、`sc-xxx`、长随机串）放进 CSS 建议。单次最多返回 80 个元素，整页文本截断到 1500 字。
 
@@ -614,9 +624,9 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 211 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 50 + inspection 6 + failure 22 + editing 16 + paths 27） |
+| 单元测试 | 218 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 51 + inspection 6 + failure 22 + editing 16 + paths 27 + knowledge 7） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
-| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 30 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
+| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 33 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
 | 前端实机验证 | 无头 Chrome 加载 4 个页面；通过界面提交 `utility/wait` → SUCCESS，抽屉显示 6 条日志与参数 |
 | 整体验收脚本 | `scripts/acceptance.py` 55/55 通过（含 MCP 三客户端、页面检查、AI 写 Workflow、硬杀进程恢复） |

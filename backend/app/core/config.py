@@ -85,6 +85,8 @@ class StorageSettings(BaseModel):
     screenshots: str = "./screenshots"
     profiles: str = "./profiles"
     workflows: str = "./workflows"
+    #: 使用者经验库（markdown 主题文件），由 MCP 的 remember 追加
+    knowledge: str = "./knowledge"
     log_retention_days: int = 14
     #: 任务产物（下载/截图）与任务日志在数据库中的保留天数
     artifact_retention_days: int = 30
@@ -122,6 +124,10 @@ class Settings(BaseModel):
     @property
     def workflows_dir(self) -> Path:
         return resolve_path(self.storage.workflows)
+
+    @property
+    def knowledge_dir(self) -> Path:
+        return resolve_path(self.storage.knowledge)
 
     def ensure_directories(self) -> None:
         for p in (

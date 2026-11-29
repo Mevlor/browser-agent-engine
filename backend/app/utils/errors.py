@@ -86,6 +86,10 @@ class WorkflowWriteError(BrowserAgentError):
     """Workflow 写入、校验或回滚失败。"""
 
 
+class KnowledgeError(BrowserAgentError):
+    """经验库读写失败（scope 非法、文件不可解析等）。"""
+
+
 class InspectError(BrowserAgentError):
     """页面结构检查失败（地址非法、打不开、脚本无返回）。"""
 

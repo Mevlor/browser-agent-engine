@@ -485,6 +485,9 @@ def test_multi_client() -> None:
         "delete_profile",
         "import_workflow_archive",
         "export_workflow_archive",
+        "list_knowledge",
+        "get_knowledge",
+        "remember",
     }
     missing = sorted(expected - set(results[0]["tool_names"]))
     check(not missing, "MCP 关键工具齐全", f"缺少 {missing}" if missing else "")

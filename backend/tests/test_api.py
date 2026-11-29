@@ -594,6 +594,30 @@ def test_workflow_import_export_via_mcp(client, tmp_settings) -> None:
     assert client.get("/api/workflows/demo/echo").status_code == 200
 
 
+def test_knowledge_tools_and_hints(client) -> None:
+    from app.mcp.server import (
+        get_knowledge,
+        get_workflow_source,
+        list_knowledge,
+        remember,
+    )
+
+    assert list_knowledge() == []
+    saved = remember(
+        "my-habits", "XPath 优先，不用绝对路径", title="选择器习惯", tags=["xpath"]
+    )
+    assert saved["action"] == "created"
+    assert get_knowledge(scope="my-habits")[0]["title"] == "选择器习惯"
+    assert get_knowledge(query="绝对路径")[0]["scope"] == "my-habits"
+
+    # 没有相关经验时不应附带
+    assert "knowledge_hints" not in get_workflow_source("demo/echo")
+
+    remember("debug-pitfalls", "demo/echo 的 msg 参数必须非空", title="demo/echo 参数坑")
+    source = get_workflow_source("demo/echo")
+    assert source["knowledge_hints"][0]["title"] == "demo/echo 参数坑"
+
+
 def test_rest_rollback_path_edges(client) -> None:
     from app.mcp.server import create_workflow, update_workflow
 

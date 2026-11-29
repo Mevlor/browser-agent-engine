@@ -25,6 +25,7 @@ def tmp_settings(tmp_path: Path) -> Settings:
     settings.storage.screenshots = str(tmp_path / "screenshots")
     settings.storage.profiles = str(tmp_path / "profiles")
     settings.storage.workflows = str(tmp_path / "workflows")
+    settings.storage.knowledge = str(tmp_path / "knowledge")
     settings.config_path = tmp_path / "settings.json"
     settings.ensure_directories()
     return settings

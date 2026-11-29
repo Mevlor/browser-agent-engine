@@ -35,7 +35,12 @@ mcp_server = MCPServer(
         "仍失败就 rollback_workflow 回到上一版。每次写入都会自动快照，保留 20 份。\n"
         "\n"
         "调度控制：准备改一批代码前用 pause_scheduler 暂停（正在跑的任务会跑完），改完 resume_scheduler；"
-        "clear_task_queue 只清 QUEUED，不动运行中的任务；get_system_status 看队列、暂停与降级状态。"
+        "clear_task_queue 只清 QUEUED，不动运行中的任务；get_system_status 看队列、暂停与降级状态。\n"
+        "\n"
+        "知识库（list_knowledge / get_knowledge / remember）存放使用者的个人习惯、平台经验与踩过的坑，"
+        "内容由使用者在使用中沉淀。部分工具的返回值会自动附上匹配到的经验条目（knowledge_hints），"
+        "供参考，不强制使用。remember 只在使用者明确要求「记住」或确认过之后才调用，"
+        "也不要写入账号密码、token 等凭证。"
     ),
 )
 
@@ -148,9 +153,10 @@ def inspect_page(
     注意：它能打开浏览器可达的任意地址，包括 127.0.0.1 与内网服务，
     调用方必须是可信 Agent，不要把它当成只访问公网的接口。
     """
-    return get_engine_ref().inspect_page(
+    result = get_engine_ref().inspect_page(
         profile, url, wait_for=wait_for, max_elements=max_elements
     )
+    return _with_hints(result, f"{url} {result.get('title', '')} {profile}")
 
 
 # ---------------------------- Workflow ----------------------------
@@ -173,7 +179,8 @@ def get_workflow_source(workflow_id: str, version: str | None = None) -> dict[st
     修改代码前必须先读，否则是在盲改。返回的 path 是 Workflow 目录的绝对路径，
     digest 是当前内容指纹，修改时作为 expected_sha256 传入可避免并发覆盖。
     """
-    return get_engine_ref().get_workflow_source(workflow_id, version)
+    result = get_engine_ref().get_workflow_source(workflow_id, version)
+    return _with_hints(result, f"{workflow_id} {version or ''} {result.get('description', '')}")
 
 
 @mcp_server.tool()
@@ -256,7 +263,7 @@ def update_workflow(
     改之前先 get_workflow_source 拿到 digest，作为 expected_sha256 传入；
     指纹不一致说明别的会话已经改过，应重新读取而不是强行覆盖。
     """
-    return get_engine_ref().update_workflow(
+    result = get_engine_ref().update_workflow(
         workflow_id,
         code=code,
         manifest=manifest,
@@ -264,6 +271,7 @@ def update_workflow(
         note=note,
         expected_sha256=expected_sha256,
     )
+    return _with_hints(result, f"{workflow_id} {note}")
 
 
 @mcp_server.tool()
@@ -396,7 +404,10 @@ def get_failure_context(
     - browser_error：浏览器连接异常，先重启 Profile
     - unknown：原因不明，不要自动改代码
     """
-    return get_engine_ref().get_failure_context(task_id)
+    result = get_engine_ref().get_failure_context(task_id)
+    diagnosis = result.get("diagnosis") or {}
+    error = result.get("error") or {}
+    return _with_hints(result, f"{task_id} {error.get('message', '')} {diagnosis.get('hint', '')}")
 
 
 @mcp_server.tool()
@@ -489,6 +500,57 @@ def get_metrics(
     return get_engine_ref().get_metrics(
         days=days, top_errors=top_errors, workflow_limit=workflow_limit
     )
+
+
+# ---------------------------- 经验库 ----------------------------
+@mcp_server.tool()
+def list_knowledge() -> list[dict[str, Any]]:
+    """列出经验库全部条目（scope、标题、标签）。内容由使用者沉淀，不预填。"""
+    return get_engine_ref().list_knowledge()
+
+
+@mcp_server.tool()
+def get_knowledge(
+    scope: Annotated[str | None, Field(description="主题文件名，如 platform-gwjy；不填表示不限主题")] = None,
+    query: Annotated[
+        str | None,
+        Field(description="关键词，命中标题/标签/正文就返回；不填表示读取该主题全部条目"),
+    ] = None,
+    limit: Annotated[int, Field(description="最多返回多少条")] = 10,
+) -> list[dict[str, Any]]:
+    """读取或检索经验。查找已知经验、惯例、踩过的坑时使用。
+
+    返回条目：scope / title / tags / content。scope 与 query 都不填时返回全部条目。
+    """
+    return get_engine_ref().get_knowledge(scope=scope, query=query, limit=limit)
+
+
+@mcp_server.tool()
+def remember(
+    scope: Annotated[str, Field(description="主题文件名（不含 .md），如 my-conventions、debug-pitfalls")],
+    content: Annotated[str, Field(description="经验正文，1-3 句即可；写清什么场景下发现的")],
+    title: Annotated[str | None, Field(description="条目标题；不填时用正文首行")] = None,
+    tags: Annotated[list[str] | None, Field(description="标签，用于检索")] = None,
+) -> dict[str, Any]:
+    """把一条经验写进知识库。同标题会被更新，不会重复堆积。
+
+    **只在使用者明确要求「记住」或确认过之后才调用**，不要自行决定写入。
+    不要写入账号密码、token 等凭证。
+    """
+    return get_engine_ref().remember_knowledge(scope, content, title=title, tags=tags)
+
+
+def _with_hints(payload: dict[str, Any], text: str) -> dict[str, Any]:
+    """在返回值里附上匹配到的经验条目，供调用方参考。"""
+    if not isinstance(payload, dict):
+        return payload
+    try:
+        hints = get_engine_ref().knowledge_hints(text)
+    except Exception:
+        hints = []
+    if hints:
+        payload["knowledge_hints"] = hints
+    return payload
 
 
 # ---------------------------- 系统 ----------------------------
