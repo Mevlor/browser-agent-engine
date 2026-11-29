@@ -77,14 +77,27 @@ _SENSITIVE_KEYS = ("password", "passwd", "pwd", "token", "secret", "cookie", "au
 _SENSITIVE_QUERY = (
     "token",
     "access_token",
+    "refresh_token",
+    "id_token",
+    "csrf_token",
+    "auth_token",
     "auth",
     "sig",
     "signature",
     "key",
     "api_key",
+    "apikey",
+    "x-api-key",
     "password",
     "passwd",
+    "pwd",
     "secret",
+    "client_secret",
+    "app_secret",
+    "session",
+    "sessionid",
+    "session_id",
+    "cookie",
 )
 #: `Cookie: a=1; token=2` 整行都是凭证，按行吃掉，避免只脱敏第一项
 _COOKIE_LINE = re.compile(r"(?i)\b(set-cookie|cookie)\s*:\s*[^\r\n]+")

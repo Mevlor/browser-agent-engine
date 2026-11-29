@@ -167,6 +167,23 @@ def test_mask_text_handles_multiple_cookie_items_and_short_values() -> None:
     assert "pwd=***" in masked
 
 
+def test_mask_url_covers_oauth_fields_without_touching_business_params() -> None:
+    from app.executor.failure_context import mask_url
+
+    url = (
+        "https://shop.example.com/callback"
+        "?refresh_token=rt123456&client_secret=cs123456&code=ORDER-1&page=2&X-Api-Key=k123456"
+    )
+    masked = mask_url(url)
+
+    assert "rt123456" not in masked
+    assert "cs123456" not in masked
+    assert "k123456" not in masked
+    # 业务参数不能误伤
+    assert "code=ORDER-1" in masked
+    assert "page=2" in masked
+
+
 def test_mask_text_keeps_plain_business_text() -> None:
     from app.executor.failure_context import mask_text
 
