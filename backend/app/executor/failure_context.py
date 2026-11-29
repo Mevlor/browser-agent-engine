@@ -86,13 +86,16 @@ _SENSITIVE_QUERY = (
     "passwd",
     "secret",
 )
-#: `token=xxx`、`X-Auth-Token: xxx`、`Cookie: sid=xxx` 这类赋值形态
+#: `Cookie: a=1; token=2` 整行都是凭证，按行吃掉，避免只脱敏第一项
+_COOKIE_LINE = re.compile(r"(?i)\b(set-cookie|cookie)\s*:\s*[^\r\n]+")
+#: `token=xxx`、`X-Auth-Token: xxx`、`Password: xxx` 这类赋值形态
+#: 值长度不设下限：短凭证同样不该出现在失败现场里
 _ASSIGNMENT = re.compile(
     r"(?i)\b("
     r"x-auth-token|access_token|refresh_token|id_token|csrf_token|"
     r"set-cookie|authorization|client_secret|app_secret|x-api-key|api_key|apikey|"
-    r"cookie|secret|token|sig|signature|password"
-    r")\b\s*[=:]\s*((?:bearer\s+)?[^\s,;&'\"\]}]{6,})"
+    r"cookie|secret|token|sig|signature|password|passwd|pwd"
+    r")\b\s*[=:]\s*((?:bearer\s+)?[^\s,;&'\"\]}]+)"
 )
 _BEARER = re.compile(r"(?i)\bbearer\s+[a-z0-9._\-]{8,}")
 
@@ -132,7 +135,8 @@ def mask_text(text: str | None) -> str:
     """脱敏异常信息与堆栈里的令牌形态；堆栈本身保留，AI 排查还要用。"""
     if not text:
         return text
-    masked = _ASSIGNMENT.sub(lambda match: f"{match.group(1)}=***", text)
+    masked = _COOKIE_LINE.sub(lambda match: f"{match.group(1)}=***", text)
+    masked = _ASSIGNMENT.sub(lambda match: f"{match.group(1)}=***", masked)
     return _BEARER.sub("Bearer ***", masked)
 
 

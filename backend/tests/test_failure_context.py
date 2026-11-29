@@ -148,6 +148,31 @@ def test_capture_skips_dom_for_business_error(tmp_path: Path) -> None:
     assert "不要改选择器" in payload["diagnosis"]["advice"]
 
 
+def test_mask_text_handles_multiple_cookie_items_and_short_values() -> None:
+    """同一行多个 Cookie 项、以及很短的凭证值都不能漏。"""
+    from app.executor.failure_context import mask_text
+
+    text = (
+        "Cookie: session=abc; token=b; theme=dark\n"
+        "Set-Cookie: sid=xyz; Path=/; HttpOnly\n"
+        "pwd=123\n"
+        "passwd=abc\n"
+        "Password: 12\n"
+    )
+    masked = mask_text(text)
+
+    for leaked in ("session=abc", "token=b", "theme=dark", "sid=xyz", "pwd=123", "passwd=abc", "12"):
+        assert leaked not in masked
+    assert "cookie=***" in masked.lower()
+    assert "pwd=***" in masked
+
+
+def test_mask_text_keeps_plain_business_text() -> None:
+    from app.executor.failure_context import mask_text
+
+    assert mask_text("订单数量为 0，无法导出") == "订单数量为 0，无法导出"
+
+
 def test_capture_masks_nested_secrets(tmp_path: Path) -> None:
     context = make_context(tmp_path, params={"auth": {"token": "abc", "user": "u1"}})
     snapshot = capture_failure(context, make_tab(), ValueError("失败"))

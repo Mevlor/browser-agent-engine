@@ -76,10 +76,14 @@ _WINDOWS_RESERVED = {
 }
 
 
+#: Windows 文件名中不允许出现的字符（`\` 与 `/` 另行判断）
+_INVALID_NAME_CHARS = set('<>:"|?*')
+
+
 def is_plain_filename(value: object) -> bool:
     """只接受单层文件名：非空、无路径分隔符、不是 . / .. .
 
-    同时拒绝 Windows 保留设备名与结尾的空格/点：这些名字在 Windows 上
+    同时拒绝 Windows 保留设备名、非法字符与首尾空格/结尾点：这些名字在 Windows 上
     要么无法创建，要么会被系统截断，落到 URL 里会指向另一个路径。
     """
     if not isinstance(value, str):
@@ -90,6 +94,8 @@ def is_plain_filename(value: object) -> bool:
     if name != name.strip():
         return False
     if "/" in name or "\\" in name:
+        return False
+    if any(char in _INVALID_NAME_CHARS for char in name):
         return False
     if name != name.rstrip(" ."):
         return False
