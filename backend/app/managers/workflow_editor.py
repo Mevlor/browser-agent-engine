@@ -21,6 +21,8 @@ from ..utils.errors import WorkflowWriteError
 
 HISTORY_DIR = ".history"
 STAGING_DIR = ".staging"
+#: 每个 Workflow 保留的快照份数
+DEFAULT_HISTORY_KEEP = 20
 #: 这些目录不参与指纹与快照
 _SKIP_PARTS = {"__pycache__", ".pytest_cache", ".mypy_cache"}
 
@@ -35,19 +37,32 @@ def workflow_key(workflow_id: str) -> str:
 
 
 def workflow_digest(root: Path) -> str:
-    """manifest + 所有 .py 的内容指纹，用于并发写保护。"""
+    """manifest、README 与全部 .py 的内容指纹。
+
+    每段都带长度前缀，避免「文件名 + 内容」拼接出相同输入序列；
+    返回完整 SHA256，不做截断。
+    """
     root = Path(root).resolve()
     digest = hashlib.sha256()
-    candidates = [root / "manifest.json", *sorted(root.rglob("*.py"))]
+    candidates = [root / "manifest.json", root / "README.md", *sorted(root.rglob("*.py"))]
+    seen: set[str] = set()
     for path in candidates:
         if not path.is_file():
             continue
         relative = path.relative_to(root)
         if _skip(relative):
             continue
-        digest.update(relative.as_posix().encode("utf-8"))
-        digest.update(path.read_bytes())
-    return digest.hexdigest()[:16]
+        name = relative.as_posix()
+        if name in seen:
+            continue
+        seen.add(name)
+        encoded = name.encode("utf-8")
+        content = path.read_bytes()
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+        digest.update(len(content).to_bytes(8, "big"))
+        digest.update(content)
+    return digest.hexdigest()
 
 
 def write_atomic(path: Path, content: str) -> None:
@@ -65,8 +80,12 @@ def snapshot(
     *,
     note: str,
     source: str,
+    prune: bool = True,
 ) -> str:
-    """把当前目录复制到 history，返回快照名。"""
+    """把当前目录复制到 history，返回快照名。
+
+    `prune=False` 用于回滚前的备份：此时源快照还在使用，不能按数量裁剪。
+    """
     root = Path(root).resolve()
     stamp = _stamp()
     target = ensure_dir(Path(history_root) / workflow_key(workflow_id) / stamp)
@@ -92,7 +111,28 @@ def snapshot(
         "files": files,
     }
     write_atomic(target / "meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
+    if prune:
+        prune_history(history_root, workflow_id)
     return stamp
+
+
+def prune_history(
+    history_root: Path, workflow_id: str, keep: int | None = None
+) -> int:
+    """只保留最近 keep 份快照，返回删除数量。"""
+    limit = DEFAULT_HISTORY_KEEP if keep is None else keep
+    base = Path(history_root) / workflow_key(workflow_id)
+    if not base.is_dir():
+        return 0
+    entries = sorted(
+        (entry for entry in base.iterdir() if entry.is_dir() and (entry / "meta.json").is_file()),
+        reverse=True,
+    )
+    removed = 0
+    for entry in entries[max(1, int(limit)) :]:
+        shutil.rmtree(entry, ignore_errors=True)
+        removed += 1
+    return removed
 
 
 def list_history(history_root: Path, workflow_id: str) -> list[dict[str, Any]]:

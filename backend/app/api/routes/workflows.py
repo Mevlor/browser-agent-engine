@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
+from pydantic import BaseModel
 
 from ...core.engine import BrowserAgentEngine
 from ...managers.workflow_package import MAX_ARCHIVE_BYTES
@@ -83,3 +84,17 @@ def enable_workflow(workflow_id: str, engine: BrowserAgentEngine = Depends(get_e
 @router.post("/{workflow_id:path}/disable")
 def disable_workflow(workflow_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
     return {"success": True, "workflow": engine.set_workflow_enabled(workflow_id, False)}
+
+
+class RollbackRequest(BaseModel):
+    snapshot: str
+
+
+@router.post("/{workflow_id:path}/rollback")
+def rollback_workflow(
+    workflow_id: str,
+    payload: RollbackRequest,
+    engine: BrowserAgentEngine = Depends(get_engine),
+) -> dict:
+    """恢复到指定快照。回滚前会把当前版本存一份，回滚本身也可以再撤回。"""
+    return engine.rollback_workflow(workflow_id, payload.snapshot)

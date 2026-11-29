@@ -172,6 +172,74 @@ def test_history_ignores_snapshot_manifests(engine, tmp_settings) -> None:
     assert ids == {"demo/echo"}
 
 
+# ---------------------------- 指纹与快照清理 ----------------------------
+def test_digest_is_full_sha256(engine, tmp_settings) -> None:
+    seed(engine, tmp_settings)
+    assert len(engine.get_workflow_source("demo/echo")["digest"]) == 64
+
+
+def test_digest_covers_readme_change(engine, tmp_settings) -> None:
+    """只改 README 也必须改变指纹，否则并发保护会漏掉这类修改。"""
+    seed(engine, tmp_settings)
+    before = engine.get_workflow_source("demo/echo")["digest"]
+
+    engine.update_workflow("demo/echo", readme="# 说明\n改了一行\n")
+
+    after = engine.get_workflow_source("demo/echo")["digest"]
+    assert after != before
+    with pytest.raises(WorkflowConflict):
+        engine.update_workflow("demo/echo", code=UPDATED_CODE, expected_sha256=before)
+
+
+def test_snapshot_prunes_old_entries(engine, tmp_settings, monkeypatch) -> None:
+    import app.managers.workflow_editor as editor
+
+    monkeypatch.setattr(editor, "DEFAULT_HISTORY_KEEP", 3)
+    seed(engine, tmp_settings)
+
+    history_root = Path(tmp_settings.workflows_dir) / ".history"
+    base = history_root / "demo__echo"
+    for index in range(5):
+        entry = base / f"20260101-00000{index}-000"
+        entry.mkdir(parents=True, exist_ok=True)
+        (entry / "meta.json").write_text("{}", encoding="utf-8")
+        (entry / "workflow.py").write_text("x", encoding="utf-8")
+
+    engine.update_workflow("demo/echo", code=UPDATED_CODE)
+
+    remaining = [path for path in base.iterdir() if path.is_dir()]
+    assert len(remaining) == 3
+    assert any(path.name > "20260101" for path in remaining)
+
+
+def test_rollback_restores_previous_state_on_restore_error(
+    engine, tmp_settings, monkeypatch
+) -> None:
+    """回滚中途磁盘出错时，要把回滚前状态恢复回来，而不是停在半新半旧。"""
+    import app.core.engine as engine_module
+
+    seed(engine, tmp_settings)
+    updated = engine.update_workflow("demo/echo", code=UPDATED_CODE)
+    assert "v2" in read_code(engine, "demo/echo")
+
+    real_restore = engine_module.restore
+    calls = {"count": 0}
+
+    def flaky(source, root):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise OSError("模拟磁盘错误")
+        return real_restore(source, root)
+
+    monkeypatch.setattr(engine_module, "restore", flaky)
+
+    with pytest.raises(WorkflowWriteError):
+        engine.rollback_workflow("demo/echo", updated["snapshot"])
+
+    assert "v2" in read_code(engine, "demo/echo")
+    assert calls["count"] == 2  # 第一次还原失败 → 第二次恢复回滚前备份
+
+
 # ---------------------------- 写权限 ----------------------------
 def test_write_disabled_blocks_mutations(engine, tmp_settings) -> None:
     seed(engine, tmp_settings)

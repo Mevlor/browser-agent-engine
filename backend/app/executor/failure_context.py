@@ -10,9 +10,11 @@ DOM 只在「元素找不到」时保存：其余场景要么页面是登录页/
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 if TYPE_CHECKING:  # 避免与 drission_executor 循环导入
     from .drission_executor import TaskContext
@@ -72,6 +74,24 @@ _ADVICE = {
 }
 
 _SENSITIVE_KEYS = ("password", "passwd", "pwd", "token", "secret", "cookie", "authorization")
+_SENSITIVE_QUERY = (
+    "token",
+    "access_token",
+    "auth",
+    "sig",
+    "signature",
+    "key",
+    "api_key",
+    "password",
+    "passwd",
+    "secret",
+)
+#: `token=xxx`、`X-Auth-Token: xxx`、`Authorization: Bearer xxx` 这类赋值形态
+_ASSIGNMENT = re.compile(
+    r"(?i)\b(x-auth-token|authorization|access_token|token|sig|signature|password)\b"
+    r"\s*[=:]\s*((?:bearer\s+)?[^\s,;&'\"\]}]{6,})"
+)
+_BEARER = re.compile(r"(?i)\bbearer\s+[a-z0-9._\-]{8,}")
 
 
 def _mask(value: Any) -> Any:
@@ -84,6 +104,33 @@ def _mask(value: Any) -> Any:
     if isinstance(value, list):
         return [_mask(item) for item in value]
     return value
+
+
+def mask_url(url: str | None) -> str | None:
+    """脱敏 URL 查询参数：签名、令牌、口令一律替换为 ***。"""
+    if not url:
+        return url
+    try:
+        parts = urlsplit(url)
+        if not parts.query:
+            return url
+        pairs = [
+            (key, "***" if key.lower() in _SENSITIVE_QUERY else value)
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        ]
+        return urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, urlencode(pairs, doseq=True), parts.fragment)
+        )
+    except Exception:
+        return url
+
+
+def mask_text(text: str | None) -> str:
+    """脱敏异常信息与堆栈里的令牌形态；堆栈本身保留，AI 排查还要用。"""
+    if not text:
+        return text
+    masked = _ASSIGNMENT.sub(lambda match: f"{match.group(1)}=***", text)
+    return _BEARER.sub("Bearer ***", masked)
 
 
 _PAGE_HINT_JS = """(() => {
@@ -248,18 +295,19 @@ def capture_failure(
         "profile_id": context.profile_id,
         "workflow": context.workflow_id,
         "captured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "url": diagnosis.get("url"),
-        "title": diagnosis.get("title"),
+        "url": mask_url(diagnosis.get("url")),
+        "title": mask_text(diagnosis.get("title")),
         "error": {
             "type": type(exc).__name__,
-            "message": str(exc),
-            "traceback": traceback_text or "",
+            "message": mask_text(str(exc)),
+            # 堆栈保留（含本机路径），只脱敏其中的令牌形态
+            "traceback": mask_text(traceback_text or ""),
         },
         "params": _mask(context.params),
         "diagnosis": {
             "code": diagnosis["code"],
             "confidence": diagnosis["confidence"],
-            "hint": diagnosis["hint"],
+            "hint": mask_text(diagnosis["hint"]),
             "advice": _ADVICE.get(diagnosis["code"], _ADVICE[UNKNOWN]),
         },
         "screenshot": Path(screenshot).name if screenshot else None,

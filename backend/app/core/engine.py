@@ -34,6 +34,7 @@ from ..managers.workflow_editor import (
     STAGING_DIR,
     count_diff,
     list_history,
+    prune_history,
     restore,
     snapshot,
     snapshot_dir,
@@ -56,7 +57,7 @@ from ..utils.errors import (
     WorkflowWriteDisabled,
     WorkflowWriteError,
 )
-from ..utils.paths import ensure_dir, is_within
+from ..utils.paths import ensure_dir, is_plain_filename, is_within
 from .config import Settings, load_settings, save_settings
 from .signing import sign_path
 
@@ -349,6 +350,18 @@ class BrowserAgentEngine:
         except Exception:
             return fallback
 
+    def _restore_safely(self, snapshot_path: Path, root: Path) -> bool:
+        """用快照覆盖目录并重扫；失败只记严重日志，不掩盖原始异常。"""
+        try:
+            restore(snapshot_path, root)
+            self.registry.scan_workflows()
+            return True
+        except Exception as exc:
+            self._log.error(
+                f"恢复快照失败，需要人工处理：{exc}（快照保留在 {snapshot_path}）"
+            )
+            return False
+
     def create_workflow(
         self,
         workflow_id: str,
@@ -508,16 +521,20 @@ class BrowserAgentEngine:
                 self.registry.scan_workflows()
                 check = self.registry.validate_workflow(workflow_id, target_version)
                 if not check.valid:
-                    restore(snapshot_dir(self._history_root(), workflow_id, snap), root)
-                    self.registry.scan_workflows()
                     raise WorkflowWriteError(
                         "校验未通过，已恢复上一版：" + "；".join(check.errors or ["未知错误"])
                     )
-            except WorkflowWriteError:
-                raise
             except Exception as exc:
-                restore(snapshot_dir(self._history_root(), workflow_id, snap), root)
-                self.registry.scan_workflows()
+                ok = self._restore_safely(
+                    snapshot_dir(self._history_root(), workflow_id, snap), root
+                )
+                if not ok:
+                    raise WorkflowWriteError(
+                        f"写入失败且无法自动恢复，请人工处理：{exc}；"
+                        f"更新前快照保留在 {snap}"
+                    ) from exc
+                if isinstance(exc, WorkflowWriteError):
+                    raise
                 raise WorkflowWriteError(f"写入失败，已恢复上一版: {exc}") from exc
 
             changed = [
@@ -556,19 +573,33 @@ class BrowserAgentEngine:
                 root,
                 note=f"回滚前备份（目标 {snapshot_name}）",
                 source="rollback-backup",
+                prune=False,
             )
-            restore(source, root)
-            self.registry.scan_workflows()
-
-            version = self._manifest_version(root, info.version)
-            check = self.registry.validate_workflow(workflow_id, version)
-            if not check.valid:
-                restore(snapshot_dir(self._history_root(), workflow_id, backup), root)
+            version = info.version
+            try:
+                restore(source, root)
                 self.registry.scan_workflows()
-                raise WorkflowWriteError(
-                    "快照校验失败，已恢复回滚前状态：" + "；".join(check.errors or ["未知错误"])
+                version = self._manifest_version(root, info.version)
+                check = self.registry.validate_workflow(workflow_id, version)
+                if not check.valid:
+                    raise WorkflowWriteError(
+                        "快照校验失败：" + "；".join(check.errors or ["未知错误"])
+                    )
+            except Exception as exc:
+                ok = self._restore_safely(
+                    snapshot_dir(self._history_root(), workflow_id, backup), root
                 )
+                if not ok:
+                    raise WorkflowWriteError(
+                        f"回滚失败且无法自动恢复，请人工处理：{exc}；"
+                        f"回滚前备份保留在 {backup}"
+                    ) from exc
+                if isinstance(exc, WorkflowWriteError):
+                    raise
+                raise WorkflowWriteError(f"回滚失败，已恢复回滚前状态: {exc}") from exc
 
+            # 回滚完成后再裁剪，避免删掉本次正在使用的源快照
+            prune_history(self._history_root(), workflow_id)
             self._log.warning(f"回滚 Workflow: {workflow_id} -> {snapshot_name}")
             return {
                 "success": True,
@@ -695,17 +726,24 @@ class BrowserAgentEngine:
         return self._list_artifacts(self.settings.downloads_dir / task_id, f"/files/downloads/{task_id}")
 
     def get_failure_context(self, task_id: str) -> dict[str, Any]:
-        """读取任务最近一次失败现场：诊断、堆栈、参数、DOM 与截图地址。"""
-        directory = Path(self.settings.screenshots_dir) / task_id
+        """读取任务最近一次失败现场：诊断、堆栈、参数、DOM 与截图地址。
+
+        先确认任务存在，再用任务记录里的 id 拼目录并做 is_within 校验：
+        调用方传入的字符串不直接参与路径拼接。
+        """
+        task = self.tm.get_task(task_id)
+        root = Path(self.settings.screenshots_dir).resolve()
+        directory = (root / task.id).resolve()
+        if directory == root or not is_within(directory, root):
+            raise BrowserAgentError(f"非法任务目录: {task_id}")
+
         candidates = sorted(
             directory.glob("failure_*.json"),
             key=lambda path: path.stat().st_mtime_ns,
         )
         if not candidates:
-            # 没有现场时再校验任务，任务不存在仍然返回 404 语义
-            self.tm.get_task(task_id)
             return {
-                "task_id": task_id,
+                "task_id": task.id,
                 "available": False,
                 "message": "该任务没有保存失败现场（成功、取消、超时，或失败时未开启采集）",
             }
@@ -719,16 +757,17 @@ class BrowserAgentEngine:
         data["available"] = True
         data["context_file"] = latest.name
         data["context_url"] = sign_path(
-            f"/files/screenshots/{task_id}/{latest.name}", self._runtime_auth_token
+            f"/files/screenshots/{task.id}/{latest.name}", self._runtime_auth_token
         )
-        if data.get("dom_file"):
-            data["dom_url"] = sign_path(
-                f"/files/screenshots/{task_id}/{data['dom_file']}", self._runtime_auth_token
-            )
-        if data.get("screenshot"):
-            data["screenshot_url"] = sign_path(
-                f"/files/screenshots/{task_id}/{data['screenshot']}", self._runtime_auth_token
-            )
+        for field, url_field in (("dom_file", "dom_url"), ("screenshot", "screenshot_url")):
+            name = data.get(field)
+            if is_plain_filename(name):
+                data[url_field] = sign_path(
+                    f"/files/screenshots/{task.id}/{name}", self._runtime_auth_token
+                )
+            elif name:
+                # 篡改过的现场文件不能拿来拼 URL
+                data.pop(field, None)
         return data
 
     # ---------------------------- 页面检查 ----------------------------

@@ -451,6 +451,7 @@ python scripts/server.py --port 8010     # 换端口
 | `POST /api/workflows/rescan` | 立即重新扫描 Workflow 目录 |
 | `GET /api/workflows/export?workflow_id=` | 导出 Workflow ZIP |
 | | `POST /api/workflows/{id}/enable` \| `/disable` | 启停 |
+| | `POST /api/workflows/{id}/rollback` | 恢复到指定快照（body: `{"snapshot": "..."}`），回滚前自动备份当前版本 |
 | Task | `POST /api/tasks` | 提交任务，返回 `task_id` 与初始状态；`timeout` 缺省用 Workflow/系统默认，`max_runtime` 为绝对运行上限（心跳不能突破），两者填 `0` 都表示不限制 |
 | | `GET /api/tasks?profile=&workflow=&status=&limit=&offset=` | 列表（`total` 为真实总数，支持翻页） |
 | | `GET /api/tasks/{id}` | 详情 |
@@ -548,12 +549,15 @@ python scripts/check_mcp.py --submit --profile account_a
 
 **写入规则**：
 
-- 每次写入前把整个目录复制到 `workflows/.history/<id>/<时间戳>/`，保留最近 20 份（由清理策略控制）；快照里的 `manifest.json` 不会被 Registry 当成新 Workflow 扫到
+- 每次写入前把整个目录复制到 `workflows/.history/<id>/<时间戳>/`，每个 Workflow 保留最近 20 份，超出自动删除最旧的；快照里的 `manifest.json` 不会被 Registry 当成新 Workflow 扫到
 - 写入走「临时文件 + `os.replace`」，避免 Registry 的每秒扫描读到半截文件
-- 校验不通过（entry 不存在、参数模型非法等）会**恢复上一版并返回错误**，不留坏文件
+- 校验不通过（entry 不存在、参数模型非法等）会**恢复上一版并返回错误**，不留坏文件；恢复本身失败时会保留快照并在错误信息里给出快照名，需要人工处理
+- 内容指纹覆盖 `manifest.json`、`README.md` 与全部 `.py`，返回完整 SHA256；修改时传入旧指纹会被拒绝（409）
 - `workflow.write_enabled=false` 时，创建/修改/回滚直接拒绝，读能力不受影响；可改 `config/settings.json`，也可调 `PUT /api/system/settings {"workflow_write_enabled": false}` 即时关闭
 
-> 写权限只在 MCP 暴露；前端仍为只读，REST 只提供回滚入口。
+> 写权限只在 MCP 暴露；前端仍为只读，REST 只提供 `POST /api/workflows/{id}/rollback` 一个写入口。
+
+**权限边界**：开启写权限意味着 AI 能在本机 `workflows/` 下写入可执行 Python，等同于给它本机代码执行能力。服务默认只监听 `127.0.0.1`，对外监听必须同时配置 `auth_token`（`scripts/server.py` 会直接拒绝）。只接可信的 MCP 客户端；`inspect_page` 能打开浏览器可达的任意地址，包括内网与本机服务，不要把它当成只访问公网的检查接口。
 
 ## 十一、Web 管理后台
 
@@ -604,7 +608,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 168 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 44 + inspection 6 + failure 17 + editing 11） |
+| 单元测试 | 175 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 46 + inspection 6 + failure 18 + editing 15） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 21 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

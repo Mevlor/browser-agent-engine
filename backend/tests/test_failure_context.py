@@ -157,3 +157,31 @@ def test_capture_masks_nested_secrets(tmp_path: Path) -> None:
     )
     assert payload["params"]["auth"]["token"] == "***"
     assert payload["params"]["auth"]["user"] == "u1"
+
+
+def test_capture_masks_url_query_and_traceback_tokens(tmp_path: Path) -> None:
+    tab = make_tab(url="https://shop.example.com/orders?token=abc123456&page=2&sig=deadbeef99")
+    context = make_context(tmp_path)
+    traceback_text = (
+        "requests.HTTPError: 401 Unauthorized\n"
+        "X-Auth-Token: supersecret123\n"
+        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload\n"
+    )
+
+    snapshot = capture_failure(
+        context, tab, RuntimeError("请求被拒绝"), traceback_text=traceback_text
+    )
+    payload = json.loads(
+        (tmp_path / "screenshots" / snapshot["context_file"]).read_text(encoding="utf-8")
+    )
+
+    assert "abc123456" not in payload["url"]
+    assert "deadbeef99" not in payload["url"]
+    assert "page=2" in payload["url"]
+
+    trace = payload["error"]["traceback"]
+    assert "supersecret123" not in trace
+    assert "eyJhbGciOiJIUzI1NiJ9" not in trace
+    assert "X-Auth-Token=***" in trace
+    # 堆栈本身保留，只是令牌被替换
+    assert "requests.HTTPError" in trace

@@ -495,6 +495,32 @@ def test_mcp_task_logs_retry_and_metrics(client) -> None:
     assert "workflows" in metrics
 
 
+def test_rest_rollback_endpoint(client) -> None:
+    from app.mcp.server import create_workflow, get_workflow_source, update_workflow
+
+    create_workflow("demo/rb", name="回滚入口", code=AI_WORKFLOW_CODE)
+    updated = update_workflow("demo/rb", code=AI_WORKFLOW_V2)
+
+    resp = client.post(
+        "/api/workflows/demo/rb/rollback", json={"snapshot": updated["snapshot"]}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["success"] is True
+    assert get_workflow_source("demo/rb")["code"].strip() == AI_WORKFLOW_CODE.strip()
+
+    bad = client.post("/api/workflows/demo/rb/rollback", json={"snapshot": "not-exists"})
+    assert bad.status_code == 400
+
+
+def test_failure_context_rejects_path_traversal(client) -> None:
+    """任务 id 先校验再用，不能拼出截图目录之外的路径。"""
+    from app.mcp.server import get_failure_context
+    from app.utils.errors import TaskNotFound
+
+    with pytest.raises(TaskNotFound):
+        get_failure_context("../../etc/passwd")
+
+
 # ---------------------------- 新增能力：导出 / 编辑 / 分页 / 打包 / 清理 ----------------------------def test_workflow_export(client) -> None:
     resp = client.get("/api/workflows/export", params={"workflow_id": "demo/echo"})
     assert resp.status_code == 200

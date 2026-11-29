@@ -65,6 +65,18 @@ def find_chrome_executable(configured: str = "") -> str:
     )
 
 
+def is_plain_filename(value: object) -> bool:
+    """只接受单层文件名：非空、无路径分隔符、不是 . / .. ."""
+    if not isinstance(value, str):
+        return False
+    name = value.strip()
+    if not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    return Path(name).name == name
+
+
 def is_within(path: str | Path, base: str | Path) -> bool:
     """判断 path 是否位于 base 目录内（防路径穿越）。"""
     try:

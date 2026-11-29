@@ -76,6 +76,9 @@ def inspect_page(
     哈希 class 不会出现在 CSS 建议里。wait_for 支持 `//...` 这种裸 XPath，
     也支持 `css:...`，页面加载后最多等 20 秒。
     Profile 正在执行任务时会被拒绝，请先换一个空闲 Profile。
+
+    注意：它能打开浏览器可达的任意地址，包括 127.0.0.1 与内网服务，
+    调用方必须是可信 Agent，不要把它当成只访问公网的接口。
     """
     return get_engine_ref().inspect_page(
         profile, url, wait_for=wait_for, max_elements=max_elements
