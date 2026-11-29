@@ -320,14 +320,15 @@ workflows/ecommerce/export_orders/
   "entry": "workflow.py",
   "function": "execute",
   "timeout": 1800,
+  "max_runtime": 7200,
   "params": {
-    "start_date": {"type": "string", "required": true, "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
-    "end_date":   {"type": "string", "required": true},
-    "max_rows":   {"type": "integer", "default": 1000, "min_length": 1},
-    "keyword":    {"type": "string", "required": true, "min_length": 1, "max_length": 50},
-    "note":       {"type": "string", "allow_blank": true},
-    "dry_run":    {"type": "boolean", "default": true},
-    "mode":       {"type": "string", "choices": ["fast", "safe"]}
+    "url":            {"type": "string", "required": true, "pattern": "^https?://"},
+    "start_date":     {"type": "string", "required": true, "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "end_date":       {"type": "string", "required": true},
+    "table_selector": {"type": "string", "default": "table"},
+    "max_rows":       {"type": "integer", "default": 1000, "minimum": 1, "maximum": 5000},
+    "mode":           {"type": "string", "choices": ["fast", "safe"]},
+    "note":           {"type": "string", "allow_blank": true}
   }
 }
 ```
@@ -340,7 +341,7 @@ workflows/ecommerce/export_orders/
 | 参数类型 | `string` / `integer` / `number` / `boolean` / `array` / `object` |
 | 参数校验 | **严格模式**：缺必填、类型不符（`"5"` / `"true"` 不再自动转换）、多余字段（多半是拼写错误）都会拒绝执行 |
 | 空值校验 | `required` 的 string 默认拒绝空串与纯空白；确实允许空值时写 `"allow_blank": true` |
-| 内容约束 | `min_length` / `max_length`（string 长度、array 元素数）、`pattern`（string 正则，search 语义） |
+| 内容约束 | `min_length` / `max_length`（string 长度、array 元素数）、`pattern`（string 正则，search 语义）、`minimum` / `maximum`（integer / number 数值范围） |
 | 默认值 | 非必填且未给 `default` 时按 `None` 处理；给了 `default` 会自动补全，且必须与声明类型严格一致，否则该 Workflow 直接标记为不合法 |
 | 加载方式 | 按文件路径动态导入，按 `mtime` 缓存；修改代码后下一次执行自动重载，`manifest.json` 变更 1 秒内自动重扫 |
 | 同目录辅助模块 | 导入期间会把 Workflow 目录临时加入 `sys.path`，可 `from helper import xxx`；不同 Workflow 的同名 `helper` 互不污染 |
@@ -349,6 +350,7 @@ workflows/ecommerce/export_orders/
 | 响应取消 | 循环/长任务里必须定期调用 `context.check_cancelled()`，否则超时后只能强杀浏览器，任务状态可能停在 RUNNING |
 | 页面导航 | `tab.get(url)` 加载失败时**返回 False 而不抛异常**，必须写 `if tab.get(url) is False: raise ...`，否则失败会被当成成功 |
 | 长任务超时 | manifest 的 `timeout` 作为该 Workflow 的默认超时（秒）；提交时传 `timeout` 可覆盖，`0` 表示不限制 |
+| 最大运行时间 | manifest 的 `max_runtime`（秒）是绝对上限，**心跳也不能突破**；缺省或 `0` 表示不限制 |
 | 心跳续期 | 长任务在每处理完一批后调用 `context.heartbeat()`，超时死线从当前时刻再顺延一个窗口；只要还在推进就不会被杀 |
 
 返回值约定：`{"success": bool, "message": str, "data": any, "files": [str]}`；返回 `None` 或非 dict 会被执行器归一化包装。
@@ -533,7 +535,7 @@ python scripts/check_mcp.py --submit --profile account_a
 | Workflow 管理 | 列表、参数数量、有效性、启停开关、详情抽屉（参数定义 / README / 校验结果）、ZIP 导入 |
 | Task 任务中心 | 按 Profile / Workflow / 状态筛选、提交任务、取消、重试、详情抽屉 |
 | 日志与结果 | 选择任务查看执行日志、下载文件、执行截图 |
-| 系统设置 | 并发上限、默认超时、重试次数、保活/无头、下载与截图目录、日志保留天数 |
+| 系统设置 | 并发上限、默认超时、重试次数、保活/无头、下载与截图目录、日志保留天数、访问令牌（保存/测试/清除） |
 
 交互约定：
 
@@ -571,7 +573,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 119 passed（config 6 + profiles 20 + executor 9 + workflows 22 + scheduler 24 + api 38） |
+| 单元测试 | 124 passed（config 6 + profiles 20 + executor 9 + workflows 24 + scheduler 27 + api 38） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 11 个工具齐全，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
@@ -631,7 +633,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 | 改了 `workflow.py` 但行为没变 | 执行器按 `mtime` 缓存模块；确认修改已保存，或调用 `registry.scan_workflows()` 强制重扫 |
 | 任务一直 `QUEUED` | 该 Profile 有任务在执行，或已达到 `max_concurrent_profiles`；`scheduler.status()` 可看到排队长度 |
 | 任务 `TIMEOUT` 但浏览器还在 | 宽限期内 Workflow 未响应取消，调度器已强制结束进程树（日志有「强制终止」记录），下一次任务会重新拉起浏览器 |
-| 服务重启后任务变成 `FAILED` | 属于预期：未完成任务统一标记 `Interrupted`，避免有副作用的 Workflow 被重复执行，需要时手动重新提交 |
+| 服务重启后任务变成 `FAILED` | 属于预期：`RUNNING` 的任务标记 `Interrupted`（可能已有副作用，不自动重跑）；`PENDING` / `QUEUED` 会保留并在启动后自动重新入队 |
 | 启动服务报端口被占用（8000） | `python scripts/server.py --port 8010`，或改 `config/settings.json` 的 `server.port` |
 | MCP 客户端连不上 `/mcp` | 确认服务已启动且地址带 `/mcp`；先用 `python scripts/check_mcp.py` 自检；客户端需支持 Streamable HTTP |
 | MCP 工具返回的是 `{"result": [...]}` | 列表型工具的结构化返回格式，取 `result` 字段即可 |

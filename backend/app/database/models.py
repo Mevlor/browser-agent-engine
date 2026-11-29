@@ -72,6 +72,8 @@ class TaskRecord(Base):
     error_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     timeout_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: 绝对运行上限（秒），0/NULL 表示不限制；心跳不能突破
+    max_runtime_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

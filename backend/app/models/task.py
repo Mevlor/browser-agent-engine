@@ -59,6 +59,7 @@ class TaskInfo(BaseModel):
     error_type: str | None = None
     attempts: int = 0
     timeout_seconds: int | None = None
+    max_runtime_seconds: int | None = None
     created_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None

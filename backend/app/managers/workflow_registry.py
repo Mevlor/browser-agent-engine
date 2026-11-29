@@ -383,6 +383,7 @@ class WorkflowRegistry:
             enabled=self._enabled.get(entry.key, True),
             params=manifest.params,
             timeout=manifest.timeout,
+            max_runtime=manifest.max_runtime,
             valid=entry.error is None,
             error=entry.error,
         )
@@ -408,6 +409,10 @@ class WorkflowRegistry:
                 constraints["max_length"] = spec.max_length
             if spec.pattern:
                 constraints["pattern"] = spec.pattern
+            if spec.minimum is not None:
+                constraints["ge"] = spec.minimum
+            if spec.maximum is not None:
+                constraints["le"] = spec.maximum
 
             if spec.required:
                 default = Field(..., description=spec.description, **constraints)

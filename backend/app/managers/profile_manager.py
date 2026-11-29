@@ -375,6 +375,8 @@ class ProfileManager:
         # 3) 启动浏览器
         try:
             ensure_dir(profile.user_data_path)
+            # 硬杀（超时/崩溃）后 Chrome 可能残留 lockfile，进程已不在时必须清掉再启动
+            self._clear_stale_locks(profile)
             options = self.build_options(profile)
             browser = self._browser_factory(options)
             session.browser = browser
@@ -389,6 +391,30 @@ class ProfileManager:
 
         self._log.info(f"启动浏览器: {profile.id} (port={profile.port}, pid={session.pid})")
         return self._status_of(profile, session)
+
+    def _clear_stale_locks(self, profile: ProfileConfig) -> None:
+        """清理 Chrome 残留的锁文件。
+
+        只有在确认该 Profile 没有存活浏览器进程时才动手：硬杀/崩溃会留下
+        `lockfile`（POSIX 还有 Singleton*），新实例看到它会直接退出。
+        """
+        base = Path(profile.user_data_path)
+        candidates = [
+            base / name
+            for name in ("lockfile", "SingletonLock", "SingletonSocket", "SingletonCookie")
+        ]
+        # 绝大多数启动没有锁文件：先做廉价判断，避免每次启动都全量扫描进程（本机需要数秒）
+        if not any(path.is_symlink() or path.exists() for path in candidates):
+            return
+        if self._find_profile_process(profile) is not None:
+            return
+        for path in candidates:
+            try:
+                if path.is_symlink() or path.exists():
+                    path.unlink()
+                    self._log.warning(f"清理残留锁文件: {path}")
+            except OSError as exc:
+                self._log.warning(f"清理锁文件失败 {path}: {exc}")
 
     def stop_profile(self, profile_id: str) -> ProfileRuntimeStatus:
         profile = self.get_profile(profile_id)
@@ -546,6 +572,22 @@ class ProfileManager:
     def execution_thread_alive(self, profile_id: str) -> bool:
         session = self._sessions.get(profile_id)
         return session is not None and session.pool.is_alive()
+
+    def probe_session(self, profile_id: str, timeout: float = 3.0) -> bool:
+        """在 Profile 线程里做一次轻量探活。
+
+        用于异步终止卡死线程之后：线程能正常接活、浏览器仍响应才算健康；
+        任一条不满足都返回 False，由调用方重启该 Profile 的浏览器。
+        """
+        session = self._sessions.get(profile_id)
+        if session is None or not session.pool.is_alive() or session.browser is None:
+            return False
+        browser = session.browser
+        try:
+            future = session.pool.submit(lambda: bool(browser.states.is_alive))
+            return bool(future.result(timeout=timeout))
+        except Exception:
+            return False
 
     @contextmanager
     def task_slot(

@@ -53,9 +53,15 @@ class _RunningTask:
     worker_ident: int | None = None
     #: 当前一次超时窗口（秒，0 表示不限制）
     timeout_slice: int = 0
+    #: 绝对运行上限（秒，0 表示不限制），心跳不能突破
+    max_runtime: int = 0
+    #: 超时原因：timeout（空闲超时）/ max_runtime（绝对上限）
+    timeout_reason: str = "timeout"
     #: 绝对死线（time.monotonic()），心跳会把它往后推；None 表示不限制
     deadline: float | None = None
+    hard_deadline: float | None = None
     timer: threading.Timer | None = None
+    hard_timer: threading.Timer | None = None
     done: threading.Event = field(default_factory=threading.Event)
 
 
@@ -185,6 +191,7 @@ class TaskScheduler:
         params: dict | None = None,
         workflow_version: str | None = None,
         timeout: int | None = None,
+        max_runtime: int | None = None,
     ) -> TaskInfo:
         with self._lock:
             if not self._started or self._stopping:
@@ -213,12 +220,20 @@ class TaskScheduler:
         if effective is None:
             effective = self._default_timeout
 
+        # 绝对上限：提交参数 > manifest > 0（不限制）
+        hard_limit = None if max_runtime is None else int(max_runtime)
+        if hard_limit is not None and hard_limit < 0:
+            raise ValueError("max_runtime 不能为负；0 表示不限制")
+        if hard_limit is None:
+            hard_limit = int(info.max_runtime or 0)
+
         task = self._tm.create_task(
             profile_id=profile.id,
             workflow_id=info.id,
             workflow_version=info.version,
             params=validated,
             timeout_seconds=int(effective),
+            max_runtime_seconds=int(hard_limit),
         )
         self._enqueue(task.id, profile.id)
         return self._tm.get_task(task.id)
@@ -370,6 +385,7 @@ class TaskScheduler:
         # 否则浏览器冷启动的几秒会吃掉任务预算，长任务的心跳也来不及生效。
         timeout = task.timeout_seconds if task.timeout_seconds is not None else self._default_timeout
         timeout = int(timeout)
+        running.max_runtime = int(task.max_runtime_seconds or 0)
         if timeout > 0:
             running.timeout_slice = timeout
         else:
@@ -382,9 +398,11 @@ class TaskScheduler:
 
         # 等待结束；心跳会把 deadline 往后推，所以这里循环判断而不是一次等到死
         finished = self._wait_finished(running)
-        if running.timer is not None:
-            running.timer.cancel()
-            running.timer = None
+        for handle in (running.timer, running.hard_timer):
+            if handle is not None:
+                handle.cancel()
+        running.timer = None
+        running.hard_timer = None
 
         if not finished:
             self._abandon(task, running, running.timeout_slice or 0)
@@ -397,14 +415,15 @@ class TaskScheduler:
     def _wait_finished(self, running: _RunningTask) -> bool:
         """等任务结束；有超时时按「死线 + 宽限 + 放弃」窗口计算，心跳可延长死线。"""
         while True:
-            deadline = running.deadline
-            if deadline is None:  # 不限制超时
+            candidates = [d for d in (running.deadline, running.hard_deadline) if d is not None]
+            if not candidates:  # 不限制超时
                 if running.done.wait(timeout=1.0):
                     return True
                 if self._stopping and not running.done.is_set():
                     return False
                 continue
 
+            deadline = min(candidates)
             hard_deadline = deadline + self._cancel_grace + self._abandon_after
             remaining = hard_deadline - time.monotonic()
             if remaining <= 0:
@@ -421,15 +440,45 @@ class TaskScheduler:
         timer.start()
 
     def _on_started(self, task_id: str) -> None:
-        """Workflow 真正开始执行：从这里起算超时窗口。"""
+        """Workflow 真正开始执行：从此刻起算超时窗口与绝对运行上限。"""
+        now = time.monotonic()
         with self._lock:
             running = self._running.get(task_id)
             if running is None or running.timed_out or running.deadline is not None:
                 return
-            if running.timeout_slice <= 0:
+            if running.timeout_slice > 0:
+                running.deadline = now + running.timeout_slice
+            if running.max_runtime > 0:
+                running.hard_deadline = now + running.max_runtime
+            slice_seconds = running.timeout_slice
+            hard_seconds = running.max_runtime
+
+        if slice_seconds > 0:
+            self._arm_timeout(task_id, slice_seconds)
+        if hard_seconds > 0:
+            self._arm_hard_timeout(task_id, hard_seconds)
+
+    def _arm_hard_timeout(self, task_id: str, seconds: int) -> None:
+        timer = threading.Timer(max(1, int(seconds)), self._on_hard_timeout, args=(task_id,))
+        timer.daemon = True
+        running = self._running.get(task_id)
+        if running is not None:
+            running.hard_timer = timer
+        timer.start()
+
+    def _on_hard_timeout(self, task_id: str) -> None:
+        """绝对上限：无论心跳如何续期，到这里都必须结束。"""
+        with self._lock:
+            running = self._running.get(task_id)
+            if running is None or running.timed_out:
                 return
-            running.deadline = time.monotonic() + running.timeout_slice
-        self._arm_timeout(task_id, running.timeout_slice)
+            running.timed_out = True
+            running.timeout_reason = "max_runtime"
+            running.worker_ident = self._pm.execution_thread_id(running.profile_id)
+            max_runtime = running.max_runtime
+        self._safe_log(task_id, "ERROR", f"任务达到最大运行时间（{max_runtime}s），请求取消")
+        running.cancel_event.set()
+        self._schedule_force_kill(task_id)
 
     def _on_heartbeat(self, task_id: str, extend: int | None = None) -> None:
         """Workflow 上报进度：把死线从当前时刻再推一个窗口。"""
@@ -441,7 +490,10 @@ class TaskScheduler:
             if seconds <= 0:
                 return
             running.timeout_slice = seconds
-            running.deadline = time.monotonic() + seconds
+            deadline = time.monotonic() + seconds
+            if running.hard_deadline is not None:
+                deadline = min(deadline, running.hard_deadline)
+            running.deadline = deadline
             timer = running.timer
             running.timer = None
 
@@ -452,12 +504,16 @@ class TaskScheduler:
     def _abandon(self, task: TaskInfo, running: _RunningTask, limit_seconds: float) -> None:
         """执行线程彻底无响应：优先用异步异常打断，失败才计入孤立线程。"""
         running.abandoned = True
-        limit_text = f"{limit_seconds:.0f}s" if limit_seconds else "未设超时"
+        if running.timeout_reason == "max_runtime":
+            limit_text = f"最大运行时间 {running.max_runtime}s"
+        else:
+            limit_text = f"{limit_seconds:.0f}s" if limit_seconds else "未设超时"
 
         if self._interrupt_workflow(task.profile_id, running, wait=3.0):
             self._safe_log(
                 task.id, "WARNING", "执行线程已通过异步异常终止，Profile 线程可继续接任务"
             )
+            self._verify_browser_after_interrupt(task.id, task.profile_id)
             self._finish_as_timeout(task.id, f"任务执行超时（{limit_text}），卡死线程已终止")
             return
 
@@ -492,6 +548,29 @@ class TaskScheduler:
         self._log.error(f"任务 {task.id} 的执行线程无响应（孤立线程累计 {orphaned} 个）")
         if self._degraded:
             self._log.error("孤立线程达到上限，调度器进入降级状态：拒绝新任务，请重启服务")
+
+    def _verify_browser_after_interrupt(self, task_id: str, profile_id: str) -> None:
+        """异步终止后确认浏览器仍可用；不可用就重启该 Profile 的浏览器。"""
+        try:
+            healthy = self._pm.probe_session(profile_id)
+        except Exception as exc:
+            self._log.warning(f"终止后探活失败: {exc}")
+            healthy = False
+        if healthy:
+            return
+
+        self._safe_log(task_id, "WARNING", "终止执行线程后浏览器无响应，正在重启该 Profile 的浏览器")
+        try:
+            self._pm.force_kill(profile_id)
+        except Exception as exc:
+            self._log.error(f"重启 {profile_id} 的浏览器失败: {exc}")
+
+    def _timeout_text(self, running: _RunningTask, timeout: int, *, killed: bool = False) -> str:
+        if running.timeout_reason == "max_runtime":
+            base = f"任务超过最大运行时间（{running.max_runtime}s）"
+        else:
+            base = f"任务执行超时（{timeout}s）"
+        return f"{base}，执行线程已被终止" if killed else f"{base}，已中止"
 
     def _finish_as_timeout(self, task_id: str, message: str) -> None:
         try:
@@ -557,7 +636,7 @@ class TaskScheduler:
                 return
 
             if running.timed_out:
-                self._safe_mark(self._tm.mark_timeout, task.id, f"任务执行超时（{timeout}s），结果已丢弃")
+                self._safe_mark(self._tm.mark_timeout, task.id, self._timeout_text(running, timeout))
                 self._tm.append_log(task.id, "ERROR", "任务超时，已标记 TIMEOUT")
             else:
                 self._safe_mark(self._tm.mark_success, task.id, result)
@@ -566,7 +645,7 @@ class TaskScheduler:
             if running.abandoned:
                 return
             if running.timed_out:
-                self._safe_mark(self._tm.mark_timeout, task.id, f"任务执行超时（{timeout}s），已中止")
+                self._safe_mark(self._tm.mark_timeout, task.id, self._timeout_text(running, timeout))
                 self._tm.append_log(task.id, "ERROR", "任务超时并已中止")
             else:
                 self._safe_mark(self._tm.mark_cancelled, task.id, "任务在执行中被取消")
@@ -581,7 +660,7 @@ class TaskScheduler:
                     self._safe_mark(
                         self._tm.mark_timeout,
                         task.id,
-                        f"任务执行超时（{timeout}s），执行线程已被终止",
+                        self._timeout_text(running, timeout, killed=True),
                     )
                     self._tm.append_log(task.id, "ERROR", "任务超时，执行线程已终止")
                 else:
@@ -680,6 +759,7 @@ class TaskScheduler:
                 "WARNING",
                 "协作式取消未生效，已用异步异常终止执行线程（不影响其他 Profile）",
             )
+            self._verify_browser_after_interrupt(task_id, profile_id)
             return
 
         with self._lock:

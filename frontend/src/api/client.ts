@@ -41,6 +41,14 @@ export function extractError(error: unknown): string {
 export const api = {
   // ---- system ----
   systemStatus: async (): Promise<SystemStatus> => (await http.get('/system/status')).data,
+  testToken: async (token: string): Promise<boolean> => {
+    try {
+      await http.get('/system/status', { headers: { 'X-Auth-Token': token } });
+      return true;
+    } catch {
+      return false;
+    }
+  },
   metrics: async (days = 7): Promise<Metrics> => (await http.get('/system/metrics', { params: { days } })).data,
   getSettings: async (): Promise<AppSettings> => (await http.get('/system/settings')).data.settings,
   updateSettings: async (payload: Record<string, unknown>): Promise<UpdateSettingsResult> =>
@@ -98,6 +106,7 @@ export const api = {
     profile: string;
     params: Record<string, unknown>;
     timeout?: number;
+    max_runtime?: number;
   }): Promise<{ task_id: string; status: TaskStatus }> => (await http.post('/tasks', payload)).data,
   cancelTask: async (id: string): Promise<Task> => (await http.post(`/tasks/${id}/cancel`)).data.task,
   retryTask: async (id: string): Promise<Task> => (await http.post(`/tasks/${id}/retry`)).data.task,

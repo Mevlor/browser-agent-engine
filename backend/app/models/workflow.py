@@ -36,6 +36,10 @@ class ParamSpec(BaseModel):
     pattern: str | None = None
     #: 仅 string：是否允许空串与纯空白，默认不允许（required 字段强制非空）
     allow_blank: bool = False
+    #: 仅 integer / number：最小值（含）
+    minimum: float | None = None
+    #: 仅 integer / number：最大值（含）
+    maximum: float | None = None
 
     @field_validator("min_length", "max_length")
     @classmethod
@@ -71,6 +75,17 @@ class ParamSpec(BaseModel):
             raise ValueError("min_length / max_length 只能用于 string 或 array 类型")
         if self.allow_blank and self.type != "string":
             raise ValueError("allow_blank 只能用于 string 类型")
+        if (self.minimum is not None or self.maximum is not None) and self.type not in (
+            "integer",
+            "number",
+        ):
+            raise ValueError("minimum / maximum 只能用于 integer 或 number 类型")
+        if (
+            self.minimum is not None
+            and self.maximum is not None
+            and self.minimum > self.maximum
+        ):
+            raise ValueError("minimum 不能大于 maximum")
         return self
 
 
@@ -84,13 +99,15 @@ class WorkflowManifest(BaseModel):
     function: str = "execute"
     #: 该 Workflow 的默认超时秒数；0 表示不限制，缺省用系统配置
     timeout: int | None = None
+    #: 绝对运行上限（秒），心跳不能突破；0/缺省表示不限制
+    max_runtime: int | None = None
     params: dict[str, ParamSpec] = Field(default_factory=dict)
 
-    @field_validator("timeout")
+    @field_validator("timeout", "max_runtime")
     @classmethod
     def _check_timeout(cls, v: int | None) -> int | None:
         if v is not None and v < 0:
-            raise ValueError("timeout 不能为负；0 表示不限制")
+            raise ValueError("timeout / max_runtime 不能为负；0 表示不限制")
         return v
 
     @field_validator("id")
@@ -139,6 +156,7 @@ class WorkflowInfo(BaseModel):
     enabled: bool = True
     params: dict[str, ParamSpec] = Field(default_factory=dict)
     timeout: int | None = None
+    max_runtime: int | None = None
     valid: bool = True
     error: str | None = None
 

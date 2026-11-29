@@ -48,6 +48,7 @@ class TaskManager:
         params: dict[str, Any] | None = None,
         workflow_version: str = "",
         timeout_seconds: int | None = None,
+        max_runtime_seconds: int | None = None,
     ) -> TaskInfo:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         record = TaskRecord(
@@ -59,6 +60,7 @@ class TaskManager:
             status=TaskStatus.PENDING.value,
             attempts=0,
             timeout_seconds=timeout_seconds,
+            max_runtime_seconds=max_runtime_seconds,
         )
         with self.db.session() as session:
             session.add(record)
@@ -369,6 +371,7 @@ class TaskManager:
             error_type=record.error_type,
             attempts=record.attempts,
             timeout_seconds=record.timeout_seconds,
+            max_runtime_seconds=record.max_runtime_seconds,
             created_at=_as_utc(record.created_at),
             started_at=_as_utc(record.started_at),
             finished_at=_as_utc(record.finished_at),

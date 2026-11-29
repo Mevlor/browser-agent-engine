@@ -185,3 +185,15 @@ def test_force_kill_keeps_lock_until_process_gone(pm, monkeypatch) -> None:
     assert observed == {"state": "STOPPING", "session_kept": True, "lock_held": True}
     assert pm._sessions.get("account_a") is None
     assert status.status.value in ("STOPPED", "ERROR")
+
+# ---------------------------- P1：启动时清理残留锁 ----------------------------
+def test_stale_chrome_lockfile_is_removed(pm, monkeypatch) -> None:
+    """硬杀后残留的 lockfile 会让新 Chrome 直接退出，启动前必须清掉。"""
+    make_profile(pm, "account_a", 9701)
+    base = Path(pm.get_profile("account_a").user_data_path)
+    (base / "lockfile").write_text("12345", encoding="utf-8")
+    monkeypatch.setattr(pm, "_find_profile_process", lambda profile: None)
+
+    pm.start_profile("account_a")
+
+    assert not (base / "lockfile").exists()

@@ -27,6 +27,9 @@ class TaskSubmitRequest(BaseModel):
     timeout: int | None = Field(
         default=None, ge=0, description="任务超时秒数；0 表示不限制，缺省用 Workflow 或系统默认"
     )
+    max_runtime: int | None = Field(
+        default=None, ge=0, description="绝对运行上限（秒），心跳不能突破；0 表示不限制"
+    )
 
 
 class SettingsUpdateRequest(BaseModel):

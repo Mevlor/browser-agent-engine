@@ -430,3 +430,32 @@ def test_wait_workflow_fails_on_unreachable_url(tmp_settings, pm) -> None:
     with pytest.raises(WorkflowExecutionError) as exc:
         executor.execute("account_a", "utility/wait", {"seconds": 0, "url": "http://invalid.invalid"})
     assert "打开失败" in str(exc.value)
+
+
+# ---------------------------- 参数数值范围 ----------------------------
+def test_numeric_bounds(tmp_settings, registry) -> None:
+    make_workflow(
+        tmp_settings.workflows_dir,
+        "demo/bounds",
+        params={
+            "count": {"type": "integer", "required": True, "minimum": 1, "maximum": 5},
+            "ratio": {"type": "number", "minimum": 0, "maximum": 1},
+        },
+    )
+    registry.scan_workflows()
+
+    ok = registry.validate_params("demo/bounds", {"count": 3, "ratio": 0.5})
+    assert ok["count"] == 3 and ok["ratio"] == 0.5
+
+    for patch in ({"count": 0}, {"count": 6}, {"ratio": 1.5}):
+        with pytest.raises(WorkflowParamError):
+            registry.validate_params("demo/bounds", {"count": 3, **patch})
+
+
+def test_numeric_bounds_rejected_on_non_numeric_type(tmp_settings) -> None:
+    from pydantic import ValidationError
+
+    from app.models.workflow import ParamSpec
+
+    with pytest.raises(ValidationError):
+        ParamSpec(type="string", minimum=1)

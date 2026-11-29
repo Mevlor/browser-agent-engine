@@ -178,6 +178,7 @@ export default function Tasks() {
         profile: values.__profile,
         params,
         timeout: values.__timeout ?? undefined,
+        max_runtime: values.__max_runtime ?? undefined,
       });
       message.success(`任务已提交：${created.task_id}（${created.status}）`);
       setSubmitOpen(false);
@@ -379,6 +380,14 @@ export default function Tasks() {
             tooltip="留空使用 Workflow 或系统默认；0 表示不限制（长任务建议用 context.heartbeat() 续期）"
           >
             <InputNumber min={0} style={{ width: '100%' }} placeholder="留空=默认，0=不限制" />
+          </Form.Item>
+
+          <Form.Item
+            name="__max_runtime"
+            label="最大运行时间（秒）"
+            tooltip="绝对上限，心跳也不能突破；留空或 0 表示不限制"
+          >
+            <InputNumber min={0} style={{ width: '100%' }} placeholder="留空=不限制" />
           </Form.Item>
         </Form>
       </Modal>

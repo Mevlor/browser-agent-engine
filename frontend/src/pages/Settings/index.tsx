@@ -24,6 +24,8 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [lastResult, setLastResult] = useState<UpdateSettingsResult | null>(null);
+  const [token, setToken] = useState(() => localStorage.getItem('ba_token') ?? '');
+  const [tokenBusy, setTokenBusy] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -66,6 +68,35 @@ export default function Settings() {
       message.error(extractError(exc));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const persistToken = async (next: string) => {
+    setTokenBusy(true);
+    try {
+      const result = await api.updateSettings({ auth_token: next });
+      if (next) {
+        localStorage.setItem('ba_token', next);
+      } else {
+        localStorage.removeItem('ba_token');
+      }
+      setLastResult(result);
+      setSettings(result.settings);
+      message.success(next ? '令牌已保存，重启服务后生效' : '令牌已清除，重启服务后生效');
+    } catch (exc) {
+      message.error(extractError(exc));
+    } finally {
+      setTokenBusy(false);
+    }
+  };
+
+  const testToken = async () => {
+    setTokenBusy(true);
+    try {
+      const ok = await api.testToken(token.trim());
+      message[ok ? 'success' : 'error'](ok ? '令牌有效' : '令牌无效，或服务端尚未配置/重启生效');
+    } finally {
+      setTokenBusy(false);
     }
   };
 
@@ -189,6 +220,38 @@ export default function Settings() {
             </Col>
           </Row>
         </Form>
+      </Card>
+
+      <Card size="small" bordered={false} title="访问令牌">
+        <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
+          配置后 /api/* 与 /mcp 需要携带令牌，/files/* 使用签名链接。服务端状态：
+          {settings?.server.auth_token_set ? '已配置（***）' : '未配置'}。修改后需重启服务生效；
+          保存时会同时写入本机浏览器，供管理后台自身调用。
+        </Typography.Paragraph>
+        <Space.Compact style={{ width: '100%' }}>
+          <Input.Password
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            placeholder="留空表示不启用令牌"
+            autoComplete="off"
+          />
+          <Button type="primary" loading={tokenBusy} onClick={() => persistToken(token.trim())}>
+            保存
+          </Button>
+          <Button loading={tokenBusy} onClick={testToken}>
+            测试
+          </Button>
+          <Button
+            danger
+            disabled={!token}
+            onClick={() => {
+              setToken('');
+              persistToken('');
+            }}
+          >
+            清除
+          </Button>
+        </Space.Compact>
       </Card>
 
       <Card size="small" bordered={false} title="服务信息">

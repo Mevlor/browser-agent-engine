@@ -45,6 +45,14 @@ class Database:
 
     def init_schema(self) -> None:
         Base.metadata.create_all(self.engine)
+        self._apply_migrations()
+
+    def _apply_migrations(self) -> None:
+        """SQLite 轻量迁移：给已存在的表补齐新增列（只加列，不改不删）。"""
+        with self.engine.begin() as conn:
+            columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(tasks)")}
+            if columns and "max_runtime_seconds" not in columns:
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN max_runtime_seconds INTEGER")
 
     @contextmanager
     def session(self) -> Iterator[Session]:

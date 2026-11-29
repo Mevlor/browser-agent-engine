@@ -551,3 +551,74 @@ def test_workflow_manifest_timeout_used(tmp_settings, build_env, pm) -> None:
     assert explicit.timeout_seconds == 5
 
     wait_for(lambda: _terminal(env, from_manifest.id) and _terminal(env, explicit.id), timeout=10)
+
+
+# ---------------------------- P1：最大运行时间 / 终止后探活 ----------------------------
+def test_max_runtime_caps_heartbeat(tmp_settings, build_env, pm) -> None:
+    """心跳可以延长空闲超时，但不能突破 max_runtime 绝对上限。"""
+    make_workflow(
+        tmp_settings.workflows_dir,
+        "demo/heartbeat",
+        workflow_id="demo/heartbeat",
+        code=HEARTBEAT_CODE,
+        params={
+            "iterations": {"type": "integer", "required": True},
+            "interval": {"type": "number", "required": True},
+        },
+    )
+    make_profile(pm, "account_a", 9701)
+    env = build_env(grace=0.2)
+
+    # 空闲超时给 60s，但绝对上限 2s；每 0.3s 心跳一次
+    task = env.scheduler.submit(
+        "account_a",
+        "demo/heartbeat",
+        {"iterations": 20, "interval": 0.3},
+        timeout=60,
+        max_runtime=2,
+    )
+    assert task.max_runtime_seconds == 2
+
+    final = wait_for(lambda: _terminal(env, task.id), timeout=15, message="最大运行时间未生效")
+    assert final.status == TaskStatus.TIMEOUT
+    assert "最大运行时间" in (final.error or "")
+    assert final.duration_seconds is not None and final.duration_seconds < 8
+
+
+def test_manifest_max_runtime_applies(tmp_settings, build_env, pm) -> None:
+    make_workflow(
+        tmp_settings.workflows_dir,
+        "demo/slow",
+        workflow_id="demo/slow",
+        code=SLEEP_CODE,
+        params=WF_PARAMS,
+        manifest_extra={"max_runtime": 42},
+    )
+    make_profile(pm, "account_a", 9701)
+    env = build_env()
+
+    from_manifest = env.scheduler.submit("account_a", "demo/slow", {"seconds": 0})
+    assert from_manifest.max_runtime_seconds == 42
+
+    explicit = env.scheduler.submit("account_a", "demo/slow", {"seconds": 0}, max_runtime=5)
+    assert explicit.max_runtime_seconds == 5
+
+    wait_for(lambda: _terminal(env, from_manifest.id) and _terminal(env, explicit.id), timeout=10)
+
+
+def test_force_restart_browser_when_probe_fails(
+    tmp_settings, build_env, pm, monkeypatch
+) -> None:
+    """异步终止后探活失败时，应重启该 Profile 的浏览器。"""
+    make_workflow(tmp_settings.workflows_dir, "demo/hang", workflow_id="demo/hang", code=HANG_CODE, params={})
+    make_profile(pm, "account_a", 9701)
+    env = build_env(grace=0.2, abandon_after=0.5)
+
+    calls: list[str] = []
+    monkeypatch.setattr(pm, "probe_session", lambda profile_id, timeout=3.0: False)
+    monkeypatch.setattr(pm, "force_kill", lambda profile_id: calls.append(profile_id))
+
+    task = env.scheduler.submit("account_a", "demo/hang", {}, timeout=3)
+    final = wait_for(lambda: _terminal(env, task.id), timeout=20)
+    assert final.status == TaskStatus.TIMEOUT
+    assert calls == ["account_a"]

@@ -63,6 +63,7 @@ export interface Task {
   error_type: string | null;
   attempts: number;
   timeout_seconds: number | null;
+  max_runtime_seconds: number | null;
   created_at: string | null;
   started_at: string | null;
   finished_at: string | null;
