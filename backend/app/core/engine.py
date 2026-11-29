@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shutil
 import threading
+import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -27,14 +29,34 @@ from ..executor.inspection import inspect_page as _inspect_page
 from ..managers.profile_manager import ProfileManager
 from ..managers.task_manager import TaskManager
 from ..managers.workflow_package import export_workflow_zip, import_workflow_zip
+from ..managers.workflow_editor import (
+    HISTORY_DIR,
+    STAGING_DIR,
+    count_diff,
+    list_history,
+    restore,
+    snapshot,
+    snapshot_dir,
+    workflow_digest,
+    write_atomic,
+)
 from ..managers.workflow_registry import WorkflowRegistry
 from ..models.profile import ProfileConfig, ProfileCreate, ProfileRuntimeStatus
 from ..models.task import TaskInfo, TaskStatus
-from ..models.workflow import WorkflowInfo
+from ..models.workflow import WorkflowInfo, WorkflowManifest
 from ..scheduler.task_scheduler import TaskScheduler
 from ..utils.cleanup import cleanup_artifacts
-from ..utils.errors import BrowserAgentError, EngineAlreadyRunning, InspectError, TaskStateError
-from ..utils.paths import is_within
+from ..utils.errors import (
+    BrowserAgentError,
+    EngineAlreadyRunning,
+    InspectError,
+    TaskStateError,
+    WorkflowConflict,
+    WorkflowNotFound,
+    WorkflowWriteDisabled,
+    WorkflowWriteError,
+)
+from ..utils.paths import ensure_dir, is_within
 from .config import Settings, load_settings, save_settings
 from .signing import sign_path
 
@@ -61,6 +83,8 @@ class BrowserAgentEngine:
         self._instance_lock: FileLock | None = None
         self._cleanup_stop = threading.Event()
         self._cleanup_thread: threading.Thread | None = None
+        #: Workflow 写入串行化：快照/写入/回滚不能交错
+        self._workflow_write_lock = threading.Lock()
         self._cleanup_meta: dict[str, Any] = {
             "last_run": None,
             "trigger": None,
@@ -301,12 +325,260 @@ class BrowserAgentEngine:
             "code": read(info.entry, 400_000),
             "readme": read("README.md", 100_000),
             "extra_files": extras,
+            "digest": workflow_digest(root),
             "files": sorted(
                 path.relative_to(root).as_posix()
                 for path in root.rglob("*")
                 if path.is_file() and is_within(path, root)
             ),
         }
+
+    # ---------------------------- Workflow 编辑（AI 管理面） ----------------------------
+    def _history_root(self) -> Path:
+        return Path(self.settings.workflows_dir) / HISTORY_DIR
+
+    def _ensure_write_enabled(self) -> None:
+        if not self.settings.workflow.write_enabled:
+            raise WorkflowWriteDisabled()
+
+    @staticmethod
+    def _manifest_version(root: Path, fallback: str) -> str:
+        try:
+            raw = json.loads((Path(root) / "manifest.json").read_text(encoding="utf-8"))
+            return str(raw.get("version") or fallback)
+        except Exception:
+            return fallback
+
+    def create_workflow(
+        self,
+        workflow_id: str,
+        *,
+        name: str,
+        code: str,
+        category: str = "",
+        description: str = "",
+        version: str = "1.0.0",
+        params: dict[str, Any] | None = None,
+        readme: str | None = None,
+        timeout: int | None = None,
+        max_runtime: int | None = None,
+    ) -> dict[str, Any]:
+        """新建 Workflow：先写暂存目录，校验通过后整体落位，失败自动清理。"""
+        with self._workflow_write_lock:
+            self._ensure_write_enabled()
+            try:
+                self.registry.get_workflow(workflow_id)
+            except WorkflowNotFound:
+                pass
+            else:
+                raise WorkflowWriteError(
+                    f"Workflow 已存在: {workflow_id}；修改已有 Workflow 请用 update_workflow"
+                )
+
+            manifest_raw: dict[str, Any] = {
+                "id": workflow_id,
+                "name": name or workflow_id,
+                "version": version,
+                "category": category,
+                "description": description,
+                "entry": "workflow.py",
+                "function": "execute",
+                "params": params or {},
+            }
+            if timeout is not None:
+                manifest_raw["timeout"] = timeout
+            if max_runtime is not None:
+                manifest_raw["max_runtime"] = max_runtime
+
+            try:
+                WorkflowManifest(**manifest_raw)
+                compile(code, "workflow.py", "exec")
+            except SyntaxError as exc:
+                raise WorkflowWriteError(f"代码语法错误（第 {exc.lineno} 行）: {exc.msg}") from exc
+            except Exception as exc:
+                raise WorkflowWriteError(f"定义非法: {exc}") from exc
+
+            base = Path(self.settings.workflows_dir).resolve()
+            target = (base / workflow_id).resolve()
+            if target == base or not is_within(target, base):
+                raise WorkflowWriteError(f"Workflow 路径越界: {workflow_id}")
+
+            staging = Path(base) / STAGING_DIR / uuid.uuid4().hex
+            try:
+                staging.mkdir(parents=True, exist_ok=True)
+                (staging / "workflow.py").write_text(code, encoding="utf-8")
+                (staging / "manifest.json").write_text(
+                    json.dumps(manifest_raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+                )
+                if readme:
+                    (staging / "README.md").write_text(readme, encoding="utf-8")
+                ensure_dir(target.parent)
+                shutil.move(str(staging), str(target))
+            except WorkflowWriteError:
+                raise
+            except Exception as exc:
+                raise WorkflowWriteError(f"落盘失败: {exc}") from exc
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+
+            self.registry.scan_workflows()
+            info = self.registry.get_workflow(workflow_id, version)
+            if not info.valid:
+                shutil.rmtree(target, ignore_errors=True)
+                self.registry.scan_workflows()
+                raise WorkflowWriteError(f"校验未通过，已撤销创建: {info.error}")
+
+            self._log.warning(f"创建 Workflow: {workflow_id}@{version} -> {target}")
+            return {
+                "success": True,
+                "workflow_id": workflow_id,
+                "version": version,
+                "path": str(target),
+                "digest": workflow_digest(target),
+                "validation": {"valid": True, "errors": []},
+            }
+
+    def update_workflow(
+        self,
+        workflow_id: str,
+        *,
+        code: str | None = None,
+        manifest: str | dict[str, Any] | None = None,
+        readme: str | None = None,
+        note: str = "",
+        expected_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """修改 Workflow：写入前快照，校验失败自动恢复上一版。"""
+        if code is None and manifest is None and readme is None:
+            raise WorkflowWriteError("至少提供 code / manifest / readme 之一")
+
+        with self._workflow_write_lock:
+            self._ensure_write_enabled()
+            info = self.registry.get_workflow(workflow_id)
+            root = Path(info.path).resolve()
+            current_digest = workflow_digest(root)
+            if expected_sha256 and expected_sha256 != current_digest:
+                raise WorkflowConflict(workflow_id, current_digest)
+
+            if code is not None:
+                try:
+                    compile(code, f"{workflow_id}/{info.entry}", "exec")
+                except SyntaxError as exc:
+                    raise WorkflowWriteError(
+                        f"代码语法错误（第 {exc.lineno} 行）: {exc.msg}"
+                    ) from exc
+
+            manifest_raw: dict[str, Any] | None = None
+            if manifest is not None:
+                try:
+                    manifest_raw = (
+                        json.loads(manifest) if isinstance(manifest, str) else dict(manifest)
+                    )
+                    WorkflowManifest(**manifest_raw)
+                except Exception as exc:
+                    raise WorkflowWriteError(f"manifest 非法: {exc}") from exc
+
+            old_code = None
+            if code is not None:
+                try:
+                    old_code = (root / info.entry).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    old_code = None
+
+            target_version = (
+                str(manifest_raw.get("version") or info.version) if manifest_raw else info.version
+            )
+            snap = snapshot(
+                self._history_root(),
+                workflow_id,
+                root,
+                note=note or "更新前自动快照",
+                source="update",
+            )
+            try:
+                if code is not None:
+                    write_atomic(root / info.entry, code)
+                if manifest_raw is not None:
+                    write_atomic(
+                        root / "manifest.json",
+                        json.dumps(manifest_raw, ensure_ascii=False, indent=2) + "\n",
+                    )
+                if readme is not None:
+                    write_atomic(root / "README.md", readme)
+                self.registry.scan_workflows()
+                check = self.registry.validate_workflow(workflow_id, target_version)
+                if not check.valid:
+                    restore(snapshot_dir(self._history_root(), workflow_id, snap), root)
+                    self.registry.scan_workflows()
+                    raise WorkflowWriteError(
+                        "校验未通过，已恢复上一版：" + "；".join(check.errors or ["未知错误"])
+                    )
+            except WorkflowWriteError:
+                raise
+            except Exception as exc:
+                restore(snapshot_dir(self._history_root(), workflow_id, snap), root)
+                self.registry.scan_workflows()
+                raise WorkflowWriteError(f"写入失败，已恢复上一版: {exc}") from exc
+
+            changed = [
+                name
+                for name, value in (("code", code), ("manifest", manifest_raw), ("readme", readme))
+                if value is not None
+            ]
+            self._log.warning(f"更新 Workflow: {workflow_id}@{target_version}（快照 {snap}）")
+            return {
+                "success": True,
+                "workflow_id": workflow_id,
+                "version": target_version,
+                "changed": changed,
+                "diff": count_diff(old_code, code),
+                "snapshot": snap,
+                "digest": workflow_digest(root),
+                "validation": {"valid": True, "errors": []},
+            }
+
+    def list_workflow_history(self, workflow_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        """列出快照，按时间倒序。"""
+        self.registry.get_workflow(workflow_id)
+        return list_history(self._history_root(), workflow_id)[: max(1, min(int(limit), 100))]
+
+    def rollback_workflow(self, workflow_id: str, snapshot_name: str) -> dict[str, Any]:
+        """恢复到指定快照；回滚前会先把当前版本存一份。"""
+        with self._workflow_write_lock:
+            self._ensure_write_enabled()
+            info = self.registry.get_workflow(workflow_id)
+            root = Path(info.path).resolve()
+            source = snapshot_dir(self._history_root(), workflow_id, snapshot_name)
+
+            backup = snapshot(
+                self._history_root(),
+                workflow_id,
+                root,
+                note=f"回滚前备份（目标 {snapshot_name}）",
+                source="rollback-backup",
+            )
+            restore(source, root)
+            self.registry.scan_workflows()
+
+            version = self._manifest_version(root, info.version)
+            check = self.registry.validate_workflow(workflow_id, version)
+            if not check.valid:
+                restore(snapshot_dir(self._history_root(), workflow_id, backup), root)
+                self.registry.scan_workflows()
+                raise WorkflowWriteError(
+                    "快照校验失败，已恢复回滚前状态：" + "；".join(check.errors or ["未知错误"])
+                )
+
+            self._log.warning(f"回滚 Workflow: {workflow_id} -> {snapshot_name}")
+            return {
+                "success": True,
+                "workflow_id": workflow_id,
+                "version": version,
+                "snapshot": snapshot_name,
+                "backup": backup,
+                "digest": workflow_digest(root),
+                "validation": {"valid": True, "errors": []},
+            }
 
     # ---------------------------- Task ----------------------------
     def submit_task(
@@ -667,6 +939,12 @@ class BrowserAgentEngine:
                 # 只写配置，不动运行时令牌：签名密钥与鉴权中间件都还是启动时的值
                 requires_restart.append("server.auth_token（已保存，重启后生效）")
                 self._log.info("访问令牌已写入配置，运行时继续使用启动时的令牌")
+
+        write_enabled = payload.get("workflow_write_enabled")
+        if write_enabled is not None and bool(write_enabled) != self.settings.workflow.write_enabled:
+            self.settings.workflow.write_enabled = bool(write_enabled)
+            applied.append("workflow.write_enabled")
+            changed.append("workflow.write_enabled")
 
         # 只要有字段变更就落盘：requires_restart 的配置同样必须持久化
         if changed:

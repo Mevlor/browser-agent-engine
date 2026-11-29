@@ -139,7 +139,7 @@ class WorkflowRegistry:
                 self._log.warning(f"Workflow 目录不存在: {self.root}")
                 return []
 
-            for manifest_path in sorted(self.root.rglob("manifest.json")):
+            for manifest_path in self._manifest_files():
                 self._read_manifest(manifest_path)
 
             result = self._sync_db()
@@ -147,12 +147,25 @@ class WorkflowRegistry:
             self._last_signature_check = time.monotonic()
             return result
 
+    def _manifest_files(self) -> list[Path]:
+        """所有 Workflow 的 manifest；跳过 `.history`/`.staging` 等点目录。
+
+        编辑快照里同样保存了 manifest.json，不跳过会被当成重复版本扫进来。
+        """
+        if not self.root.is_dir():
+            return []
+        result: list[Path] = []
+        for path in sorted(self.root.rglob("manifest.json")):
+            relative = path.relative_to(self.root)
+            if any(part.startswith(".") for part in relative.parts):
+                continue
+            result.append(path)
+        return result
+
     def _signature(self) -> tuple:
         """manifest 文件指纹，用于判断是否需要重扫。"""
-        if not self.root.is_dir():
-            return ()
         signature = []
-        for manifest_path in sorted(self.root.rglob("manifest.json")):
+        for manifest_path in self._manifest_files():
             try:
                 stat = manifest_path.stat()
             except OSError:

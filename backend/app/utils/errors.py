@@ -61,6 +61,31 @@ class ProfileInUse(BrowserAgentError):
         super().__init__(f"{msg}。{detail}".strip())
 
 
+class WorkflowWriteDisabled(BrowserAgentError):
+    """Workflow 写权限已关闭（workflow.write_enabled=false）。"""
+
+    def __init__(self):
+        super().__init__(
+            "Workflow 写权限已关闭：在配置或设置接口中开启 workflow.write_enabled 后才能创建/修改"
+        )
+
+
+class WorkflowConflict(BrowserAgentError):
+    """并发修改：磁盘内容与调用方读到的版本不一致。"""
+
+    def __init__(self, workflow_id: str, current_digest: str):
+        self.workflow_id = workflow_id
+        self.current_digest = current_digest
+        super().__init__(
+            f"Workflow {workflow_id} 已被其他会话修改（当前指纹 {current_digest}），"
+            "请重新读取最新源码后再修改"
+        )
+
+
+class WorkflowWriteError(BrowserAgentError):
+    """Workflow 写入、校验或回滚失败。"""
+
+
 class InspectError(BrowserAgentError):
     """页面结构检查失败（地址非法、打不开、脚本无返回）。"""
 

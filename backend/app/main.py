@@ -39,11 +39,13 @@ from .utils.errors import (
     TaskNotFound,
     TaskStateError,
     WorkflowDisabled,
+    WorkflowConflict,
     WorkflowImportError,
     WorkflowInvalid,
     WorkflowLoadError,
     WorkflowNotFound,
     WorkflowParamError,
+    WorkflowWriteDisabled,
 )
 from .utils.logger import configure_logging
 from .utils.paths import PROJECT_ROOT, ensure_dir
@@ -83,9 +85,11 @@ ERROR_STATUS: tuple[tuple[tuple[type[Exception], ...], int], ...] = (
             ProfileInUse,
             ProfileIsolated,
             TaskStateError,
+            WorkflowConflict,
         ),
         409,
     ),
+    ((WorkflowWriteDisabled,), 403),
     ((SchedulerNotRunning, SchedulerDegraded), 503),
     (
         (

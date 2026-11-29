@@ -73,7 +73,7 @@ Browser Agent Engine/
 │   │   ├── scheduler/task_scheduler.py # Profile 队列 + 全局并发 + 超时取消
 │   │   ├── executor/drission_executor.py # Tab 交付、按 ID 执行、结果归一化
 │   │   ├── api/                        # FastAPI 路由（profiles/workflows/tasks/results/system）
-│   │   ├── mcp/server.py               # MCP Server（14 个工具，挂载在 /mcp）
+│   │   ├── mcp/server.py               # MCP Server（21 个工具，挂载在 /mcp）
 │   │   ├── models/                     # Profile / Workflow / Task / API 数据模型
 │   │   ├── main.py                     # FastAPI 入口（lifespan 创建唯一 Engine）
 │   │   └── utils/                      # 日志、路径、异常、清理
@@ -524,13 +524,17 @@ python scripts/check_mcp.py --submit --profile account_a
 
 > 说明：列表型工具返回结构化内容 `{"result": [...]}`；单个对象的工具直接返回对象。MCP 2.x SDK 已把 `FastMCP` 更名为 `MCPServer`，本项目的用法见 `backend/app/mcp/server.py`。
 
-### 给 AI 的页面与失败现场能力
+### 给 AI 的页面、失败现场与编辑能力
 
 | 工具 | 用途 |
 |---|---|
 | `inspect_page` | 在指定 Profile 打开页面，返回可交互元素（a/button/input/select/textarea/`[role]`）与推荐的 **XPath + CSS**，附带可见文本、iframe、截断标记 |
-| `get_workflow_source` | 只读返回 manifest、入口代码、辅助模块与 README。改代码前先读，避免盲改 |
+| `get_workflow_source` | 只读返回 manifest、入口代码、辅助模块、README 与内容指纹 `digest`。改代码前先读，避免盲改 |
 | `get_failure_context` | 返回失败任务最近一次的诊断、堆栈、参数、DOM 与截图地址 |
+| `create_workflow` | 新建 Workflow：写暂存目录 → 校验 → 整体落位，校验失败自动撤销 |
+| `update_workflow` | 修改 Workflow：先快照 → 原子写入 → 校验，失败自动恢复上一版；`expected_sha256` 用于并发保护 |
+| `list_workflow_history` / `rollback_workflow` | 查看历史快照与回滚；回滚前也会把当前版本存一份 |
+| `get_task_logs` / `retry_task` / `get_metrics` | 读日志（可按级别过滤）、复用原参数重跑、按 Workflow 看成功率与错误 Top |
 
 `inspect_page` 的选择器规则：`id` > `name` > `data-*` > `aria-label` > 精确文字；不使用 `//div[3]/div[2]` 这类位置路径，也不会把哈希 class（`css-xxx`、`sc-xxx`、长随机串）放进 CSS 建议。单次最多返回 80 个元素，整页文本截断到 1500 字。
 
@@ -542,7 +546,14 @@ python scripts/check_mcp.py --submit --profile account_a
 
 诊断顺序固定为 **登录态 → 元素 → 导航 → 浏览器 → 业务 → 未知**：登录失效的页面上同样找不到目标按钮，先判元素会把 AI 引向错误的选择器。分类为 `auth_expired`、`selector_not_found`、`navigation_failed`、`browser_error`、`business_error`、`unknown`，每类都带一句 `advice` 说明该不该改代码。
 
-> 当前只开放读能力：新建/修改 Workflow、快照回滚属于下一批。
+**写入规则**：
+
+- 每次写入前把整个目录复制到 `workflows/.history/<id>/<时间戳>/`，保留最近 20 份（由清理策略控制）；快照里的 `manifest.json` 不会被 Registry 当成新 Workflow 扫到
+- 写入走「临时文件 + `os.replace`」，避免 Registry 的每秒扫描读到半截文件
+- 校验不通过（entry 不存在、参数模型非法等）会**恢复上一版并返回错误**，不留坏文件
+- `workflow.write_enabled=false` 时，创建/修改/回滚直接拒绝，读能力不受影响；可改 `config/settings.json`，也可调 `PUT /api/system/settings {"workflow_write_enabled": false}` 即时关闭
+
+> 写权限只在 MCP 暴露；前端仍为只读，REST 只提供回滚入口。
 
 ## 十一、Web 管理后台
 
@@ -593,12 +604,12 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 155 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 42 + inspection 6 + failure 17） |
+| 单元测试 | 168 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 44 + inspection 6 + failure 17 + editing 11） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
-| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 14 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`submit_task` 真实执行成功 |
+| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 21 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
 | 前端实机验证 | 无头 Chrome 加载 4 个页面；通过界面提交 `utility/wait` → SUCCESS，抽屉显示 6 条日志与参数 |
-| 整体验收脚本 | `scripts/acceptance.py` 49/49 通过（含 MCP 三客户端、页面检查、硬杀进程恢复） |
+| 整体验收脚本 | `scripts/acceptance.py` 55/55 通过（含 MCP 三客户端、页面检查、AI 写 Workflow、硬杀进程恢复） |
 | 本轮加固 | 空参/严格类型拦截、错误摘要脱敏、helper 热加载补全、指标聚合、清理状态可见、时间字段带时区 |
 | 阶段一演示 | 全部通过；两个 Profile 并发启动 1.47s；两个任务并发 2.35s |
 | 阶段二演示 | 全部通过；同一 `export_orders` 在 account_a/account_b 并发执行，日期过滤 4→2 行 |
@@ -614,13 +625,15 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 `tests/test_failure_context.py` 覆盖：六类诊断判定与顺序（登录页优先于元素缺失）、普通页面右上角「登录」按钮不误判、密码框 + 登录字样才判登录失效、仅元素类错误保存 DOM、参数口令字段打码。
 
+`tests/test_workflow_editing.py` 覆盖：创建后落盘与扫描、重复 id 拒绝、语法错误不落盘、校验失败撤销创建、更新生成快照与 diff、校验失败恢复上一版、过期指纹被拒绝、回滚恢复内容与回滚前备份、快照 manifest 不被当成新 Workflow、写权限关闭后只读仍可用。
+
 `tests/test_live_scheduler.py` 覆盖：真实 Chrome 下的同 Profile 排队、跨 Profile 重叠执行、执行超时。
 
 `tests/test_live_profiles.py` 覆盖：两个独立 Profile 并发启动、端口/目录/进程互不相同、同一 Workflow 在两个 Profile 上复用、localStorage 关闭重启后保留、关闭后进程回收、引擎重启接管同一浏览器进程、真实示例 Workflow 产物正确。
 
 ### 文档第十九章验收结果
 
-`python scripts/acceptance.py` 实测 **49/49 通过**（2026-11-29）：
+`python scripts/acceptance.py` 实测 **55/55 通过**（2026-11-29）：
 
 | 验收项 | 结果与关键数据 |
 |---|---|

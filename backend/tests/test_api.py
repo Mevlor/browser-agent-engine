@@ -434,6 +434,67 @@ def test_get_failure_context_when_nothing_captured(client) -> None:
     assert context["available"] is False
 
 
+AI_WORKFLOW_CODE = """
+def execute(tab, params, context):
+    return {"success": True, "data": {"v": 1}}
+"""
+
+AI_WORKFLOW_V2 = """
+def execute(tab, params, context):
+    return {"success": True, "data": {"v": 2}}
+"""
+
+
+def test_mcp_workflow_editing_tools(client, tmp_settings) -> None:
+    from app.mcp.server import (
+        create_workflow,
+        get_workflow_source,
+        list_workflow_history,
+        rollback_workflow,
+        update_workflow,
+    )
+
+    created = create_workflow("demo/ai_new", name="AI 新建", code=AI_WORKFLOW_CODE)
+    assert created["validation"]["valid"] is True
+    assert (Path(tmp_settings.workflows_dir) / "demo" / "ai_new" / "workflow.py").is_file()
+
+    source = get_workflow_source("demo/ai_new")
+    updated = update_workflow(
+        "demo/ai_new", code=AI_WORKFLOW_V2, note="升级到 v2", expected_sha256=source["digest"]
+    )
+    assert updated["diff"]["added"] > 0
+    assert get_workflow_source("demo/ai_new")["code"].strip() == AI_WORKFLOW_V2.strip()
+
+    history = list_workflow_history("demo/ai_new")
+    assert history[0]["snapshot"] == updated["snapshot"]
+
+    rollback_workflow("demo/ai_new", updated["snapshot"])
+    assert get_workflow_source("demo/ai_new")["code"].strip() == AI_WORKFLOW_CODE.strip()
+
+
+def test_mcp_task_logs_retry_and_metrics(client) -> None:
+    from app.mcp.server import get_metrics, get_task_logs, retry_task
+
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    submitted = client.post(
+        "/api/tasks", json={"workflow": "demo/fail", "profile": "account_a"}
+    ).json()
+    wait_task(client, submitted["task_id"])
+
+    logs = get_task_logs(submitted["task_id"], limit=100)
+    assert logs["total"] > 0
+    assert any(item["level"] == "ERROR" for item in logs["items"])
+
+    errors_only = get_task_logs(submitted["task_id"], level="ERROR")
+    assert all(item["level"] == "ERROR" for item in errors_only["items"])
+
+    retried = retry_task(submitted["task_id"])
+    assert retried["status"] in ("PENDING", "QUEUED", "RUNNING")
+
+    metrics = get_metrics(days=7)
+    assert "workflows" in metrics
+
+
 # ---------------------------- 新增能力：导出 / 编辑 / 分页 / 打包 / 清理 ----------------------------def test_workflow_export(client) -> None:
     resp = client.get("/api/workflows/export", params={"workflow_id": "demo/echo"})
     assert resp.status_code == 200

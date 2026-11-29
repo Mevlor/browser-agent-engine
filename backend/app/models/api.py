@@ -46,3 +46,5 @@ class SettingsUpdateRequest(BaseModel):
     server_host: str | None = None
     server_port: int | None = None
     auth_token: str | None = None
+    #: 是否允许 AI 通过 MCP 新建/修改 Workflow（读能力不受影响）
+    workflow_write_enabled: bool | None = None

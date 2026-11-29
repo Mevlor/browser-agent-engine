@@ -72,6 +72,12 @@ class BrowserSettings(BaseModel):
     extra_args: list[str] = Field(default_factory=list)
 
 
+class WorkflowSettings(BaseModel):
+    """Workflow 写权限：只影响 MCP 的创建/修改/回滚，读能力不受影响。"""
+
+    write_enabled: bool = True
+
+
 class StorageSettings(BaseModel):
     database: str = "./data/browser_agent.db"
     logs: str = "./logs"
@@ -89,6 +95,7 @@ class Settings(BaseModel):
     scheduler: SchedulerSettings = Field(default_factory=SchedulerSettings)
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
+    workflow: WorkflowSettings = Field(default_factory=WorkflowSettings)
     config_path: Path | None = Field(default=None, exclude=True)
 
     # ---- 解析后的绝对路径 ----

@@ -99,9 +99,78 @@ def get_workflow_info(workflow_id: str, version: str | None = None) -> dict[str,
 def get_workflow_source(workflow_id: str, version: str | None = None) -> dict[str, Any]:
     """读取 Workflow 的 manifest、入口代码、辅助模块与 README。
 
-    修改代码前必须先读，否则是在盲改。返回的 path 是 Workflow 目录的绝对路径。
+    修改代码前必须先读，否则是在盲改。返回的 path 是 Workflow 目录的绝对路径，
+    digest 是当前内容指纹，修改时作为 expected_sha256 传入可避免并发覆盖。
     """
     return get_engine_ref().get_workflow_source(workflow_id, version)
+
+
+@mcp_server.tool()
+def create_workflow(
+    workflow_id: str,
+    name: str,
+    code: str,
+    category: str = "",
+    description: str = "",
+    version: str = "1.0.0",
+    params: dict[str, Any] | None = None,
+    readme: str | None = None,
+    timeout: int | None = None,
+    max_runtime: int | None = None,
+) -> dict[str, Any]:
+    """新建 Workflow（写入 workflows/<id>/，校验失败自动撤销）。
+
+    code 必须定义 execute(tab, params, context)，参数按严格类型声明。
+    id 已存在时会被拒绝，修改已有 Workflow 请用 update_workflow。
+    """
+    return get_engine_ref().create_workflow(
+        workflow_id,
+        name=name,
+        code=code,
+        category=category,
+        description=description,
+        version=version,
+        params=params,
+        readme=readme,
+        timeout=timeout,
+        max_runtime=max_runtime,
+    )
+
+
+@mcp_server.tool()
+def update_workflow(
+    workflow_id: str,
+    code: str | None = None,
+    manifest: dict[str, Any] | None = None,
+    readme: str | None = None,
+    note: str = "",
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    """修改 Workflow：写入前自动快照，校验失败自动恢复上一版。
+
+    改之前先 get_workflow_source 拿到 digest，作为 expected_sha256 传入；
+    指纹不一致说明别的会话已经改过，应重新读取而不是强行覆盖。
+    """
+    return get_engine_ref().update_workflow(
+        workflow_id,
+        code=code,
+        manifest=manifest,
+        readme=readme,
+        note=note,
+        expected_sha256=expected_sha256,
+    )
+
+
+@mcp_server.tool()
+def list_workflow_history(workflow_id: str, limit: int = 20) -> list[dict[str, Any]]:
+    """列出 Workflow 的历史快照（时间倒序），用于定位改动与回滚。"""
+    return get_engine_ref().list_workflow_history(workflow_id, limit=limit)
+
+
+@mcp_server.tool()
+def rollback_workflow(workflow_id: str, snapshot: str) -> dict[str, Any]:
+    """恢复到指定快照。回滚前会先把当前版本存一份，回滚本身也可以再撤回。"""
+    return get_engine_ref().rollback_workflow(workflow_id, snapshot)
 
 
 # ---------------------------- Task ----------------------------
@@ -164,6 +233,30 @@ def get_failure_context(task_id: str) -> dict[str, Any]:
 
 
 @mcp_server.tool()
+def get_task_logs(task_id: str, limit: int = 200, level: str | None = None) -> dict[str, Any]:
+    """读取任务日志（按时间正序，最多 limit 条）。
+
+    level 可选 INFO / WARNING / ERROR。排查失败时先看这里，
+    通常比 DOM 更能说明「执行到哪一步停下的」。
+    """
+    logs = get_engine_ref().get_task_logs(task_id, limit=max(1, min(int(limit), 500)))
+    if level:
+        wanted = level.strip().upper()
+        logs = [item for item in logs if str(item.get("level") or "").upper() == wanted]
+    return {"task_id": task_id, "total": len(logs), "items": logs}
+
+
+@mcp_server.tool()
+def retry_task(task_id: str) -> dict[str, Any]:
+    """重跑失败/超时/取消的任务，复用原参数与运行上限。
+
+    改完 Workflow 后用它验证，不必重新拼一遍参数；已成功的任务会被拒绝。
+    """
+    task = get_engine_ref().retry_task(task_id)
+    return {"success": True, "task_id": task.id, "status": task.status.value}
+
+
+@mcp_server.tool()
 def cancel_task(task_id: str) -> dict[str, Any]:
     """取消任务。排队中的任务立即取消，运行中的任务协作式停止。"""
     task = get_engine_ref().cancel_task(task_id)
@@ -182,6 +275,14 @@ def list_tasks(
         profile_id=profile, workflow_id=workflow, status=status, limit=limit
     )
     return [task.model_dump(mode="json") for task in tasks]
+
+
+@mcp_server.tool()
+def get_metrics(days: int = 7, top_errors: int = 5, workflow_limit: int = 20) -> dict[str, Any]:
+    """按 Workflow 聚合成功率、P50/P95 与错误 Top，用于判断先修哪个。"""
+    return get_engine_ref().get_metrics(
+        days=days, top_errors=top_errors, workflow_limit=workflow_limit
+    )
 
 
 #: 挂载到 FastAPI 的子应用（路径前缀由 main.py 的 mount 决定）

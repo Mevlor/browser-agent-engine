@@ -27,12 +27,19 @@ EXPECTED_TOOLS = {
     "list_workflows",
     "get_workflow_info",
     "get_workflow_source",
+    "create_workflow",
+    "update_workflow",
+    "list_workflow_history",
+    "rollback_workflow",
     "submit_task",
     "get_task_status",
     "get_task_result",
+    "get_task_logs",
+    "retry_task",
     "get_failure_context",
     "cancel_task",
     "list_tasks",
+    "get_metrics",
 }
 
 

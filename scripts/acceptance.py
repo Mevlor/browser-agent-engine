@@ -25,6 +25,7 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,6 +34,7 @@ import time
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
@@ -302,22 +304,25 @@ async def run_mcp_clients(count: int, profile: str, seconds: int) -> list[dict]:
     return await asyncio.gather(*(mcp_client_job(i, profile, seconds) for i in range(count)))
 
 
-async def inspect_via_mcp(profile: str, url: str) -> dict:
+async def mcp_call(tool: str, arguments: dict) -> Any:
+    """调用一次 MCP 工具并解析返回。"""
     from mcp.client.session import ClientSession
     from mcp.client.streamable_http import streamable_http_client
 
     async with streamable_http_client(f"{BASE}/mcp") as streams:
         async with ClientSession(streams[0], streams[1]) as session:
             await session.initialize()
-            result = await session.call_tool(
-                "inspect_page", {"profile": profile, "url": url, "max_elements": 30}
-            )
+            result = await session.call_tool(tool, arguments)
             structured = getattr(result, "structured_content", None)
             if isinstance(structured, dict):
                 if set(structured) == {"result"}:
                     return structured["result"]
                 return structured
             return json.loads(result.content[0].text)
+
+
+async def inspect_via_mcp(profile: str, url: str) -> dict:
+    return await mcp_call("inspect_page", {"profile": profile, "url": url, "max_elements": 30})
 
 
 # ---------------------------- 验收步骤 ----------------------------
@@ -463,9 +468,15 @@ def test_multi_client() -> None:
     expected = {
         "inspect_page",
         "get_workflow_source",
+        "create_workflow",
+        "update_workflow",
+        "rollback_workflow",
         "get_failure_context",
         "submit_task",
         "get_task_result",
+        "get_task_logs",
+        "retry_task",
+        "get_metrics",
         "cancel_task",
     }
     missing = sorted(expected - set(results[0]["tool_names"]))
@@ -587,6 +598,71 @@ def test_inspect_page(mock_url: str) -> None:
     check("订单管理" in text or "ORD-1001" in text, "返回可见文本")
 
 
+def test_ai_workflow_editing() -> None:
+    step("10. AI 写 Workflow（创建 / 修改 / 回滚）")
+    probe_id = "acceptance/ai_probe"
+    code_v1 = 'def execute(tab, params, context):\n    return {"success": True, "data": {"v": 1}}\n'
+    code_v2 = 'def execute(tab, params, context):\n    return {"success": True, "data": {"v": 2}}\n'
+    probe_dir = ROOT / "workflows" / "acceptance" / "ai_probe"
+    history_dir = ROOT / "workflows" / ".history" / "acceptance__ai_probe"
+    try:
+        created = asyncio.run(
+            mcp_call(
+                "create_workflow",
+                {"workflow_id": probe_id, "name": "验收探针", "code": code_v1},
+            )
+        )
+        check(
+            bool(created.get("validation", {}).get("valid")),
+            "创建并校验通过",
+            str(created.get("path") or ""),
+        )
+
+        updated = asyncio.run(
+            mcp_call(
+                "update_workflow",
+                {
+                    "workflow_id": probe_id,
+                    "code": code_v2,
+                    "note": "验收修改",
+                    "expected_sha256": created.get("digest"),
+                },
+            )
+        )
+        check(bool(updated.get("snapshot")), "修改生成快照", str(updated.get("snapshot") or ""))
+        check(
+            int((updated.get("diff") or {}).get("added") or 0) > 0,
+            "返回改动统计",
+            str(updated.get("diff")),
+        )
+
+        source = asyncio.run(mcp_call("get_workflow_source", {"workflow_id": probe_id}))
+        check('"v": 2' in (source.get("code") or ""), "修改已生效")
+
+        history = asyncio.run(mcp_call("list_workflow_history", {"workflow_id": probe_id}))
+        check(len(history) >= 1, "历史快照可查", f"{len(history)} 条")
+
+        asyncio.run(
+            mcp_call(
+                "rollback_workflow",
+                {"workflow_id": probe_id, "snapshot": updated["snapshot"]},
+            )
+        )
+        after = asyncio.run(mcp_call("get_workflow_source", {"workflow_id": probe_id}))
+        check('"v": 1' in (after.get("code") or ""), "回滚后内容恢复")
+    finally:
+        shutil.rmtree(probe_dir, ignore_errors=True)
+        shutil.rmtree(history_dir, ignore_errors=True)
+        try:
+            (ROOT / "workflows" / "acceptance").rmdir()
+        except OSError:
+            pass
+        try:
+            request("POST", "/api/workflows/rescan")
+        except Exception:
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Browser Agent Engine 整体验收")
     parser.add_argument("--keep-browser", action="store_true", help="结束后保留浏览器")
@@ -608,6 +684,7 @@ def main(argv: list[str] | None = None) -> int:
         test_web()
         test_errors(mock_url)
         test_inspect_page(mock_url)
+        test_ai_workflow_editing()
     except Exception as exc:
         record("验收执行", False, f"{type(exc).__name__}: {exc}")
         import traceback
