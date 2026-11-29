@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 
 from ...core.engine import BrowserAgentEngine
+from ...managers.workflow_package import MAX_ARCHIVE_BYTES
+from ...utils.errors import WorkflowImportError
 from ..dependencies import get_engine
+
+#: 分块读取大小，避免一次性把超大文件读进内存
+UPLOAD_CHUNK = 1024 * 1024
 
 router = APIRouter(prefix="/api/workflows", tags=["workflow"])
 
@@ -18,9 +23,29 @@ def list_workflows(
 # 必须声明在 /{workflow_id:path} 之前，否则会被路径参数吞掉
 @router.post("/import", status_code=201)
 async def import_workflow(
-    file: UploadFile = File(...), engine: BrowserAgentEngine = Depends(get_engine)
+    request: Request,
+    file: UploadFile = File(...),
+    engine: BrowserAgentEngine = Depends(get_engine),
 ) -> dict:
-    data = await file.read()
+    limit_mb = MAX_ARCHIVE_BYTES // 1024 // 1024
+
+    # 先看 Content-Length，超限直接拒绝，不读 body
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_ARCHIVE_BYTES + 64 * 1024:
+        raise WorkflowImportError(f"压缩包超过 {limit_mb}MB 限制")
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(UPLOAD_CHUNK)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_ARCHIVE_BYTES:
+            raise WorkflowImportError(f"压缩包超过 {limit_mb}MB 限制")
+        chunks.append(chunk)
+
+    data = b"".join(chunks)
     workflow = engine.import_workflow(data, file.filename or "")
     return {"success": True, "workflow": workflow}
 

@@ -192,6 +192,12 @@ def test_task_logs_persisted(demo_workflow, build_env, pm) -> None:
     env = build_env()
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0})
     wait_for(lambda: _terminal(env, task.id))
+    # 状态先落库、日志紧随其后，等成功日志出现再断言，避免偶发竞态
+    wait_for(
+        lambda: any("任务执行成功" in entry.message for entry in env.tm.get_logs(task.id)),
+        timeout=5,
+        message="成功日志未落库",
+    )
 
     logs = env.tm.get_logs(task.id)
     messages = " ".join(entry.message for entry in logs)

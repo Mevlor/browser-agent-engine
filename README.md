@@ -239,6 +239,7 @@ print(result["success"], result["files"])
 | 关闭浏览器不清数据 | `quit(del_data=False)`，只释放进程与锁，目录与 Cookie 保留 |
 | 异常退出可恢复 | 状态查询会动态校验进程/端口，RUNNING 但进程已死则标记 ERROR |
 | 单机单引擎 | `Engine.start()` 在数据库同目录抢 `.engine.lock`，第二个实例直接拒绝启动 |
+| 强杀顺序 | 先置 `STOPPING` 并保留会话/目录锁 → 按 pid 终止进程树 → 确认进程退出 → 释放锁，避免新 Chrome 与正在退出的进程抢同一 `user_data_path` |
 | 磁盘不无限增长 | 启动时与每 6 小时按保留天数清理下载/截图目录与任务日志 |
 
 ## 八、模块接口
@@ -443,7 +444,7 @@ python scripts/server.py --port 8010     # 换端口
 | | `GET /api/profiles/{id}/status` | 运行状态 |
 | Workflow | `GET /api/workflows?category=` | 列表 |
 | | `GET /api/workflows/{id}` | 详情（参数定义、README、校验结果） |
-| | `POST /api/workflows/import` | 上传 ZIP 导入（防路径穿越、不覆盖已有） |
+| | `POST /api/workflows/import` | 上传 ZIP 导入（分块读取、超 20MB 立即拒绝、防路径穿越、不覆盖已有） |
 | | `POST /api/workflows/rescan` | 立即重新扫描 Workflow 目录 |
 | `POST /api/workflows/rescan` | 立即重新扫描 Workflow 目录 |
 | `GET /api/workflows/export?workflow_id=` | 导出 Workflow ZIP |
@@ -570,7 +571,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 115 passed（config 6 + profiles 19 + executor 9 + workflows 22 + scheduler 24 + api 35） |
+| 单元测试 | 119 passed（config 6 + profiles 20 + executor 9 + workflows 22 + scheduler 24 + api 38） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 11 个工具齐全，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
@@ -704,7 +705,7 @@ cd frontend && npm run build
 
 | 限制 | 说明 |
 |---|---|
-| 鉴权是可选的最小实现 | 默认无令牌、只监听 `127.0.0.1`；对外监听必须显式开启 `allow_remote` 并配置 `auth_token`。令牌是单一共享密钥，没有用户体系与权限分级 |
+| 鉴权是可选的最小实现 | 默认无令牌、只监听 `127.0.0.1`；对外监听必须显式开启 `allow_remote` 并配置 `auth_token`。`/api/*`、`/mcp` 走 `X-Auth-Token`，`/files/*` 走 10 分钟有效的签名链接（API 返回的 URL 已带 `exp`/`sig`）。令牌是单一共享密钥，没有用户体系与权限分级 |
 | 卡死线程优先异步终止，极端情况才放弃 | 超时后先协作取消；宽限期结束仍未退出时，向**该任务的执行线程**注入异步异常（`PyThreadState_SetAsyncExc`），只影响这一个任务，Profile 线程与其他 Profile 不受影响，任务标 `TIMEOUT`。仅当线程卡在单个无超时的 C 调用里（如裸 `socket.recv`、无超时锁）时异常送不到，才退回「强杀浏览器 → 宽限 `abandon_after` 后放弃」，此时计入 `orphaned_threads`；累计 `max_orphans`（默认 5）后调度器降级，由 `scripts/watchdog.py` 在空闲时重启释放 |
 | 单实例锁按数据库目录 | 同一数据库只允许一个引擎实例；换端口不能绕过，也不支持多机共享同一数据库 |
 | 任务记录不做清理 | 产物与日志按保留天数清理，但 `tasks` 表长期保留（用于历史查询） |

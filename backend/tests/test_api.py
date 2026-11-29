@@ -725,3 +725,63 @@ def test_settings_report_runtime_and_mask_token(client, tmp_settings) -> None:
 
     client.put("/api/system/settings", json={"auth_token": "new-token"})
     assert tmp_settings.server.auth_token == "new-token"
+
+
+# ---------------------------- P0：配置持久化 / 文件签名 / 上传限制 ----------------------------
+def test_restart_settings_are_persisted(client, tmp_settings) -> None:
+    """需要重启的配置也必须先落盘，不能只回一句"需重启"。"""
+    from app.core.config import load_settings
+
+    resp = client.put(
+        "/api/system/settings", json={"log_retention_days": 3, "server_port": 8123}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "storage.log_retention_days" in body["changed"]
+    assert any(item.startswith("server.port") for item in body["requires_restart"])
+
+    fresh = load_settings(tmp_settings.config_path, create_dirs=False)
+    assert fresh.storage.log_retention_days == 3
+    assert fresh.server.port == 8123
+
+
+def test_files_require_signature_when_token_set(tmp_settings, fake_factory) -> None:
+    from pathlib import Path
+
+    from app.core.engine import BrowserAgentEngine
+    from app.core.signing import sign_path
+    from app.main import create_app
+
+    tmp_settings.server.auth_token = "secret-token"
+    engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
+    app = create_app(tmp_settings, engine=engine, enable_mcp=False)
+    with TestClient(app) as scoped:
+        target = Path(tmp_settings.downloads_dir) / "task_demo"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "a.txt").write_text("x", encoding="utf-8")
+
+        assert scoped.get("/files/downloads/task_demo/a.txt").status_code == 401
+
+        signed = sign_path("/files/downloads/task_demo/a.txt", "secret-token")
+        assert scoped.get(signed).status_code == 200
+        assert scoped.get("/files/downloads/task_demo/a.txt?exp=1&sig=bad").status_code == 401
+
+        # 脚本下载可以直接带 header
+        assert (
+            scoped.get(
+                "/files/downloads/task_demo/a.txt", headers={"X-Auth-Token": "secret-token"}
+            ).status_code
+            == 200
+        )
+
+
+def test_workflow_import_rejects_oversized(client, monkeypatch) -> None:
+    import app.api.routes.workflows as workflow_routes
+
+    monkeypatch.setattr(workflow_routes, "MAX_ARCHIVE_BYTES", 1024)
+    resp = client.post(
+        "/api/workflows/import",
+        files={"file": ("big.zip", b"x" * 4096, "application/zip")},
+    )
+    assert resp.status_code == 400
+    assert "限制" in resp.json()["error"]["message"]

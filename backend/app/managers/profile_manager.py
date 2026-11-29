@@ -454,7 +454,25 @@ class ProfileManager:
         expected_pid = session.pid if session is not None else None
         had_session = session is not None
 
-        # 先摘会话并释放目录锁：后续击杀即使慢，也不会阻塞新任务启动
+        # 1) 先标记 STOPPING 并保留会话与目录锁：此时新任务/新启动都不能把该 Profile 当成可用
+        if session is not None:
+            session.state = ProfileStatus.STOPPING
+            session.last_error = "浏览器正在被强制终止"
+
+        # 2) 终止进程树（按 pid 校验，毫秒级；只有完全没有会话时才回退到全量扫描）
+        killed: list[int] = []
+        if expected_pid and self._is_profile_browser(expected_pid, profile):
+            _kill_process_tree(expected_pid)
+            killed.append(expected_pid)
+        elif not had_session:
+            proc = self._find_profile_process(profile)
+            if proc is not None:
+                _kill_process_tree(proc.pid)
+                killed.append(proc.pid)
+
+        # 3) 等进程真正退出后再释放目录锁，避免新 Chrome 与正在退出的 Chrome 抢同一个 user_data_path
+        gone = _wait_process_gone(expected_pid)
+
         if session is not None:
             session.browser = None
             session.pid = None
@@ -462,17 +480,8 @@ class ProfileManager:
             session.last_error = "浏览器被强制终止"
             self._finalize_session(session)
 
-        killed: list[int] = []
-        if expected_pid and self._is_profile_browser(expected_pid, profile):
-            _kill_process_tree(expected_pid)
-            killed.append(expected_pid)
-        elif not had_session:
-            # 只有在没有会话时（外部残留进程）才做全量扫描，避免误杀新启动的浏览器
-            proc = self._find_profile_process(profile)
-            if proc is not None:
-                _kill_process_tree(proc.pid)
-                killed.append(proc.pid)
-
+        if not gone:
+            self._log.warning(f"强制终止 {profile_id}：进程 {expected_pid} 10s 内未退出，仍释放锁")
         self._log.warning(f"强制终止 {profile_id}，结束进程: {killed}")
         return self.get_profile_status(profile_id)
 
@@ -732,3 +741,19 @@ def _kill_process_tree(pid: int) -> None:
             pass
     except Exception:
         pass
+
+
+def _wait_process_gone(pid: int | None, timeout: float = 10.0) -> bool:
+    """确认 pid 对应的进程已经退出（防止新 Chrome 与正在退出的旧进程抢同一 user_data_path）。"""
+    if not pid:
+        return True
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            proc = psutil.Process(pid)
+            if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.Error:
+            return True
+        time.sleep(0.1)
+    return False

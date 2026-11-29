@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .api.routes import profiles, results, system, tasks, workflows
 from .core.config import Settings, load_settings
 from .core.engine import ENGINE_VERSION, BrowserAgentEngine
+from .core.signing import verify_path
 from .mcp.server import mcp_app, mcp_server, set_engine
 from .utils.errors import (
     BrowserAgentError,
@@ -150,24 +151,43 @@ def create_app(
     token = (settings.server.auth_token or "").strip()
     if token:
 
+        def _provided_token(request: Request) -> str:
+            supplied = request.headers.get("x-auth-token", "")
+            if not supplied:
+                authorization = request.headers.get("authorization", "")
+                if authorization.lower().startswith("bearer "):
+                    supplied = authorization[7:].strip()
+            return supplied
+
+        def _unauthorized() -> JSONResponse:
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "success": False,
+                    "error": {"type": "Unauthorized", "message": "缺少或错误的访问令牌"},
+                },
+            )
+
         @app.middleware("http")
         async def require_token(request: Request, call_next):
             path = request.url.path
-            protected = path == "/api" or path.startswith("/api/") or path == "/mcp" or path.startswith("/mcp/")
-            if protected:
-                supplied = request.headers.get("x-auth-token", "")
-                if not supplied:
-                    authorization = request.headers.get("authorization", "")
-                    if authorization.lower().startswith("bearer "):
-                        supplied = authorization[7:].strip()
-                if not secrets.compare_digest(supplied, token):
-                    return JSONResponse(
-                        status_code=401,
-                        content={
-                            "success": False,
-                            "error": {"type": "Unauthorized", "message": "缺少或错误的访问令牌"},
-                        },
-                    )
+
+            # 产物下载：浏览器无法带 header，接受短期签名链接，也兼容 header 方式
+            if path.startswith("/files/"):
+                if verify_path(
+                    path, token, request.query_params.get("exp"), request.query_params.get("sig")
+                ) or secrets.compare_digest(_provided_token(request), token):
+                    return await call_next(request)
+                return _unauthorized()
+
+            protected = (
+                path == "/api"
+                or path.startswith("/api/")
+                or path == "/mcp"
+                or path.startswith("/mcp/")
+            )
+            if protected and not secrets.compare_digest(_provided_token(request), token):
+                return _unauthorized()
             return await call_next(request)
 
     app.include_router(profiles.router)

@@ -35,6 +35,7 @@ from ..utils.cleanup import cleanup_artifacts
 from ..utils.errors import BrowserAgentError, EngineAlreadyRunning, TaskStateError
 from ..utils.paths import is_within
 from .config import Settings, load_settings, save_settings
+from .signing import sign_path
 
 ENGINE_VERSION = "0.1.0"
 #: 产物与任务日志的定时清理间隔（小时）
@@ -451,9 +452,10 @@ class BrowserAgentEngine:
 
     def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         """运行时更新配置。部分字段需要重启或空闲状态才生效。"""
-        applied: list[str] = []
-        requires_restart: list[str] = []
+        applied: list[str] = []          # 立即生效
+        requires_restart: list[str] = []  # 已落盘，重启后生效
         requires_idle: list[str] = []
+        changed: list[str] = []           # 所有被修改的字段（决定是否落盘）
 
         # 先整体校验，避免中途报错留下「内存已改、文件未存」的半套配置
         numeric_rules = {
@@ -475,57 +477,79 @@ class BrowserAgentEngine:
             if not self.scheduler.set_max_concurrency(int(payload["max_concurrent_profiles"])):
                 raise TaskStateError("-", "存在运行中或排队任务，请等待空闲后再调整并发上限")
             applied.append("scheduler.max_concurrent_profiles")
+            changed.append("scheduler.max_concurrent_profiles")
 
         if payload.get("default_timeout") is not None:
             self.scheduler.set_default_timeout(int(payload["default_timeout"]))
             applied.append("scheduler.default_timeout")
+            changed.append("scheduler.default_timeout")
 
         if payload.get("retry_times") is not None:
             self.settings.scheduler.retry_times = int(payload["retry_times"])
             self.scheduler.set_retry_times(int(payload["retry_times"]))
             applied.append("scheduler.retry_times")
+            changed.append("scheduler.retry_times")
 
         if payload.get("auto_retry") is not None:
             self.settings.scheduler.auto_retry = bool(payload["auto_retry"])
             self.scheduler.set_auto_retry(self.settings.scheduler.auto_retry)
             applied.append("scheduler.auto_retry")
+            changed.append("scheduler.auto_retry")
 
         if payload.get("artifact_retention_days") is not None:
             self.settings.storage.artifact_retention_days = int(payload["artifact_retention_days"])
             applied.append("storage.artifact_retention_days")
+            changed.append("storage.artifact_retention_days")
 
         if "keep_alive" in payload and payload["keep_alive"] is not None:
             self.settings.browser.keep_alive = bool(payload["keep_alive"])
             applied.append("browser.keep_alive")
+            changed.append("browser.keep_alive")
 
         if "headless" in payload and payload["headless"] is not None:
             self.settings.browser.headless = bool(payload["headless"])
             applied.append("browser.headless（下次启动浏览器生效）")
+            changed.append("browser.headless")
 
         for field_name in ("downloads", "screenshots"):
             if payload.get(field_name):
                 setattr(self.settings.storage, field_name, str(payload[field_name]))
                 applied.append(f"storage.{field_name}")
+                changed.append(f"storage.{field_name}")
 
         if payload.get("log_retention_days") is not None:
             self.settings.storage.log_retention_days = int(payload["log_retention_days"])
-            requires_restart.append("storage.log_retention_days（日志按启动时配置滚动）")
+            changed.append("storage.log_retention_days")
+            requires_restart.append("storage.log_retention_days（已保存，重启后生效）")
 
-        if payload.get("server_port") is not None or payload.get("server_host"):
-            requires_restart.append("server.host / server.port（需重启服务）")
+        # 监听地址：写入配置但必须重启才生效，不能只回一句"需重启"
+        if payload.get("server_host"):
+            self.settings.server.host = str(payload["server_host"]).strip()
+            changed.append("server.host")
+            requires_restart.append("server.host（已保存，重启后生效）")
+        if payload.get("server_port") is not None:
+            port = int(payload["server_port"])
+            if not 1 <= port <= 65535:
+                raise ValueError("server_port 必须在 1-65535 之间")
+            self.settings.server.port = port
+            changed.append("server.port")
+            requires_restart.append("server.port（已保存，重启后生效）")
 
         token = payload.get("auth_token")
         if token is not None and token != "***":
             self.settings.server.auth_token = str(token).strip()
             applied.append("server.auth_token")
-            requires_restart.append("server.auth_token（重启后生效）")
+            changed.append("server.auth_token")
+            requires_restart.append("server.auth_token（已保存，重启后生效）")
 
-        if applied:
+        # 只要有字段变更就落盘：requires_restart 的配置同样必须持久化
+        if changed:
             save_settings(self.settings)
-        self._log.info(f"配置更新: applied={applied}")
+        self._log.info(f"配置更新: changed={changed} applied={applied} restart={requires_restart}")
         return {
             "settings": self.get_settings(),
             "applied": applied,
+            "changed": changed,
             "requires_restart": requires_restart,
             "requires_idle": requires_idle,
         }
@@ -568,7 +592,9 @@ class BrowserAgentEngine:
                     "name": relative,
                     "size": stat.st_size,
                     "modified_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
-                    "url": f"{url_prefix}/{relative}",
+                    "url": sign_path(
+                        f"{url_prefix}/{relative}", self.settings.server.auth_token
+                    ),
                 }
             )
         return result

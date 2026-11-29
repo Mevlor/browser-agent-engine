@@ -159,3 +159,29 @@ def test_build_options_uses_independent_port_and_dir(pm) -> None:
     options = pm.build_options(profile)
     assert str(options.address).endswith(":9511")
     assert Path(options.user_data_path) == Path(profile.user_data_path)
+
+
+# ---------------------------- P0：强杀顺序 ----------------------------
+def test_force_kill_keeps_lock_until_process_gone(pm, monkeypatch) -> None:
+    """强杀时必须先置 STOPPING、保留会话与目录锁，确认进程退出后才释放。"""
+    import app.managers.profile_manager as profile_module
+
+    make_profile(pm, "account_a", 9701)
+    pm.start_profile("account_a")
+    session = pm._sessions["account_a"]
+    observed = {}
+
+    def fake_kill(pid: int) -> None:
+        observed["state"] = session.state.value
+        observed["session_kept"] = pm._sessions.get("account_a") is session
+        observed["lock_held"] = session.lock_handle is not None
+
+    monkeypatch.setattr(profile_module, "_kill_process_tree", fake_kill)
+    monkeypatch.setattr(profile_module, "_wait_process_gone", lambda pid, timeout=10.0: True)
+    monkeypatch.setattr(pm, "_is_profile_browser", lambda pid, prof: True)
+
+    status = pm.force_kill("account_a")
+
+    assert observed == {"state": "STOPPING", "session_kept": True, "lock_held": True}
+    assert pm._sessions.get("account_a") is None
+    assert status.status.value in ("STOPPED", "ERROR")
