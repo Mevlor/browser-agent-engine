@@ -32,6 +32,7 @@ from .utils.errors import (
     ProfileConflict,
     ProfileDisabled,
     ProfileInUse,
+    ProfileIsolated,
     ProfileNotFound,
     SchedulerDegraded,
     SchedulerNotRunning,
@@ -80,6 +81,7 @@ ERROR_STATUS: tuple[tuple[tuple[type[Exception], ...], int], ...] = (
             EngineAlreadyRunning,
             PortAlreadyInUse,
             ProfileInUse,
+            ProfileIsolated,
             TaskStateError,
         ),
         409,
@@ -189,6 +191,15 @@ def create_app(
             if protected and not secrets.compare_digest(_provided_token(request), token):
                 return _unauthorized()
             return await call_next(request)
+
+    @app.middleware("http")
+    async def harden_file_headers(request: Request, call_next):
+        """签名链接相当于短期通行证：禁止缓存与 Referer 外泄。"""
+        response = await call_next(request)
+        if request.url.path.startswith("/files/"):
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
 
     app.include_router(profiles.router)
     app.include_router(workflows.router)

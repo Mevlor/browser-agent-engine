@@ -61,6 +61,15 @@ class ProfileInUse(BrowserAgentError):
         super().__init__(f"{msg}。{detail}".strip())
 
 
+class ProfileIsolated(BrowserAgentError):
+    """强制终止未能确认浏览器进程退出，Profile 处于隔离态。"""
+
+    def __init__(self, profile_id: str, detail: str = ""):
+        self.profile_id = profile_id
+        msg = f"Profile 处于隔离状态（浏览器进程未确认退出），暂不可用: {profile_id}"
+        super().__init__(f"{msg}。{detail}".strip())
+
+
 class BrowserStartError(BrowserAgentError):
     def __init__(self, profile_id: str, port: int, detail: str = ""):
         self.profile_id = profile_id

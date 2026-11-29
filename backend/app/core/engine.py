@@ -51,6 +51,9 @@ class BrowserAgentEngine:
         auto_retry: bool | None = None,
     ):
         self.settings = settings or load_settings()
+        # 访问令牌属于需要重启的配置：签名密钥固定用启动时的值，
+        # 否则改令牌但未重启时，新链接会用新密钥签名、旧中间件却用旧密钥校验，直接 401。
+        self._runtime_auth_token = (self.settings.server.auth_token or "").strip()
         self._log = logger.bind(module="engine")
         self._started = False
         self._started_at: datetime | None = None
@@ -264,6 +267,7 @@ class BrowserAgentEngine:
         params: dict[str, Any] | None = None,
         workflow_version: str | None = None,
         timeout: int | None = None,
+        max_runtime: int | None = None,
     ) -> TaskInfo:
         return self.scheduler.submit(
             profile_id=profile_id,
@@ -271,6 +275,7 @@ class BrowserAgentEngine:
             params=params or {},
             workflow_version=workflow_version,
             timeout=timeout,
+            max_runtime=max_runtime,
         )
 
     def get_task(self, task_id: str) -> TaskInfo:
@@ -415,6 +420,7 @@ class BrowserAgentEngine:
             },
             "tasks": self.tm.count_by_status(),
             "scheduler": self.scheduler.status(),
+            "auth": {"token_required": bool(self._runtime_auth_token)},
             "cleanup": dict(self._cleanup_meta),
             "system": {
                 "cpu_percent": psutil.cpu_percent(interval=None),
@@ -537,10 +543,13 @@ class BrowserAgentEngine:
 
         token = payload.get("auth_token")
         if token is not None and token != "***":
-            self.settings.server.auth_token = str(token).strip()
-            applied.append("server.auth_token")
-            changed.append("server.auth_token")
-            requires_restart.append("server.auth_token（已保存，重启后生效）")
+            new_token = str(token).strip()
+            if new_token != self.settings.server.auth_token:
+                self.settings.server.auth_token = new_token
+                changed.append("server.auth_token")
+                # 只写配置，不动运行时令牌：签名密钥与鉴权中间件都还是启动时的值
+                requires_restart.append("server.auth_token（已保存，重启后生效）")
+                self._log.info("访问令牌已写入配置，运行时继续使用启动时的令牌")
 
         # 只要有字段变更就落盘：requires_restart 的配置同样必须持久化
         if changed:
@@ -593,7 +602,7 @@ class BrowserAgentEngine:
                     "size": stat.st_size,
                     "modified_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
                     "url": sign_path(
-                        f"{url_prefix}/{relative}", self.settings.server.auth_token
+                        f"{url_prefix}/{relative}", self._runtime_auth_token
                     ),
                 }
             )

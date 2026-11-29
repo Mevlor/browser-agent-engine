@@ -11,7 +11,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import logging
 import os
+import re
 import socket
 import sys
 from pathlib import Path
@@ -19,6 +22,33 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.core.config import load_settings  # noqa: E402
+
+
+class _SignatureMaskFilter(logging.Filter):
+    """访问日志里隐藏签名参数：完整 sig 等同于一张短期通行证。"""
+
+    _PATTERN = re.compile(r"([?&](?:sig|exp)=)[^&]*")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3:
+            values = list(args)
+            values[2] = self._PATTERN.sub(r"\1***", str(values[2]))
+            record.args = tuple(values)
+        return True
+
+
+def _log_config():
+    """在 uvicorn 默认日志配置上挂一个签名遮罩；失败时回退默认配置。"""
+    try:
+        from uvicorn.config import LOGGING_CONFIG
+
+        config = copy.deepcopy(LOGGING_CONFIG)
+        config.setdefault("filters", {})["mask_signature"] = {"()": _SignatureMaskFilter}
+        config["handlers"]["access"]["filters"] = ["mask_signature"]
+        return config
+    except Exception:
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -90,7 +120,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Browser Agent Engine 启动中: http://{host}:{port}")
     print(f"  REST 文档: http://{host}:{port}/docs")
     print(f"  MCP 端点 : http://{host}:{port}/mcp")
-    uvicorn.run("app.main:app", host=host, port=port, log_level=args.log_level)
+    uvicorn.run(
+        "app.main:app",
+        host=host,
+        port=port,
+        log_level=args.log_level,
+        log_config=_log_config(),
+    )
     return 0
 
 

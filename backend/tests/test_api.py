@@ -251,6 +251,37 @@ def test_task_submit_poll_result_and_files(client) -> None:
     assert client.get(f"/api/tasks/{body['task_id']}/screenshots").json()["total"] == 0
 
 
+def test_submit_task_passes_max_runtime(client) -> None:
+    """前端填写的最大运行时间必须落到任务行上，而不是被静默丢弃。"""
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+
+    resp = client.post(
+        "/api/tasks",
+        json={
+            "workflow": "demo/echo",
+            "profile": "account_a",
+            "params": {"msg": "limited"},
+            "max_runtime": 37,
+        },
+    )
+    assert resp.status_code == 202
+    task = client.get(f"/api/tasks/{resp.json()['task_id']}").json()["task"]
+    assert task["max_runtime_seconds"] == 37
+
+    # 显式 0 表示不限制，不能被 manifest 默认值覆盖
+    zero = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "free"}, "max_runtime": 0},
+    )
+    assert zero.status_code == 202
+
+    negative = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "x"}, "max_runtime": -1},
+    )
+    assert negative.status_code == 422
+
+
 def test_task_submit_validation_errors(client) -> None:
     client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
 
@@ -344,6 +375,13 @@ def test_mcp_tools_use_same_engine(client) -> None:
     # MCP 与 REST 看到的是同一个 Engine / 同一份任务数据
     listed = client.get("/api/tasks").json()["items"]
     assert any(item["id"] == submitted["task_id"] for item in listed)
+
+    # MCP 也必须能传最大运行时间
+    limited = submit_task(
+        workflow="demo/sleep", profile="account_a", params={"seconds": 0}, max_runtime=11
+    )
+    limited_task = client.get(f"/api/tasks/{limited['task_id']}").json()["task"]
+    assert limited_task["max_runtime_seconds"] == 11
 
 
 # ---------------------------- 新增能力：导出 / 编辑 / 分页 / 打包 / 清理 ----------------------------
@@ -771,7 +809,11 @@ def test_files_require_signature_when_token_set(tmp_settings, fake_factory) -> N
         assert scoped.get("/files/downloads/task_demo/a.txt").status_code == 401
 
         signed = sign_path("/files/downloads/task_demo/a.txt", "secret-token")
-        assert scoped.get(signed).status_code == 200
+        response = scoped.get(signed)
+        assert response.status_code == 200
+        # 签名链接不能进缓存，也不能通过 Referer 带出去
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["referrer-policy"] == "no-referrer"
         assert scoped.get("/files/downloads/task_demo/a.txt?exp=1&sig=bad").status_code == 401
 
         # 脚本下载可以直接带 header
@@ -780,6 +822,41 @@ def test_files_require_signature_when_token_set(tmp_settings, fake_factory) -> N
                 "/files/downloads/task_demo/a.txt", headers={"X-Auth-Token": "secret-token"}
             ).status_code
             == 200
+        )
+
+
+def test_signature_key_stays_stable_until_restart(tmp_settings, fake_factory) -> None:
+    """改令牌但未重启时：产物链接继续用启动时的密钥签名，不会 401。"""
+    from pathlib import Path
+
+    from app.core.engine import BrowserAgentEngine
+    from app.core.signing import sign_path
+    from app.main import create_app
+
+    tmp_settings.server.auth_token = "old-token"
+    engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
+    app = create_app(tmp_settings, engine=engine, enable_mcp=False)
+    with TestClient(app) as scoped:
+        target = Path(tmp_settings.downloads_dir) / "task_demo"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "a.txt").write_text("x", encoding="utf-8")
+
+        result = engine.update_settings({"auth_token": "new-token"})
+        assert "server.auth_token" not in result["applied"]
+        assert any("重启" in item for item in result["requires_restart"])
+
+        # 运行时仍是旧令牌：新生成的链接必须能直接打开
+        files = engine.list_task_files("task_demo")
+        assert scoped.get(files[0]["url"]).status_code == 200
+
+        # 若错误地用新令牌签名，会被当前中间件拒绝
+        stale = sign_path("/files/downloads/task_demo/a.txt", "new-token")
+        assert scoped.get(stale).status_code == 401
+
+        assert (
+            scoped.get("/api/system/status", headers={"X-Auth-Token": "old-token"})
+            .json()["auth"]["token_required"]
+            is True
         )
 
 

@@ -186,6 +186,77 @@ def test_force_kill_keeps_lock_until_process_gone(pm, monkeypatch) -> None:
     assert pm._sessions.get("account_a") is None
     assert status.status.value in ("STOPPED", "ERROR")
 
+
+def test_force_kill_isolates_when_process_survives(pm, monkeypatch) -> None:
+    """进程杀不掉时必须保留目录锁并拒绝新任务，直到进程真正退出。"""
+    from app.utils.errors import ProfileIsolated
+
+    make_profile(pm, "account_a", 9701)
+    pm.start_profile("account_a")
+    session = pm._sessions["account_a"]
+
+    monkeypatch.setattr(pm_module, "_kill_process_tree", lambda pid: None)
+    monkeypatch.setattr(pm_module, "_wait_process_gone", lambda pid, timeout=10.0: False)
+    monkeypatch.setattr(pm, "_is_profile_browser", lambda pid, prof: True)
+    monkeypatch.setattr(pm, "_find_profile_process", lambda prof: object())
+
+    status = pm.force_kill("account_a")
+
+    assert status.status.value == "STOPPING"
+    assert pm._sessions.get("account_a") is session
+    assert session.lock_handle is not None
+    assert session.pid is not None
+    assert "隔离" in (session.last_error or "")
+
+    # 隔离期间不允许启动新浏览器
+    with pytest.raises(ProfileIsolated):
+        pm.start_profile("account_a")
+
+    # 进程自行退出后，下一次启动自动解除隔离
+    monkeypatch.setattr(pm_module, "_wait_process_gone", lambda pid, timeout=10.0: True)
+    monkeypatch.setattr(pm, "_find_profile_process", lambda prof: None)
+    restarted = pm.start_profile("account_a")
+    assert restarted.status.value == "RUNNING"
+    assert session.lock_handle is not None
+
+
+def test_force_kill_without_session_waits_for_found_pid(pm, monkeypatch) -> None:
+    """没有会话时也必须等待「实际找到并终止」的 pid，而不是 None。"""
+    from types import SimpleNamespace
+
+    make_profile(pm, "account_a", 9701)
+    waited: list = []
+    killed: list[int] = []
+
+    monkeypatch.setattr(pm, "_find_profile_process", lambda prof: SimpleNamespace(pid=4321))
+    monkeypatch.setattr(pm_module, "_kill_process_tree", lambda pid: killed.append(pid))
+    monkeypatch.setattr(
+        pm_module, "_wait_process_gone", lambda pid, timeout=10.0: waited.append(pid) or True
+    )
+
+    pm.force_kill("account_a")
+
+    assert killed == [4321]
+    assert waited == [4321]
+
+
+def test_stop_profile_keeps_lock_when_process_survives(pm, monkeypatch) -> None:
+    """正常停止路径同样不能被绕过：进程没退出就保留锁。"""
+    from app.utils.errors import ProfileIsolated
+
+    make_profile(pm, "account_a", 9701)
+    pm.start_profile("account_a")
+    session = pm._sessions["account_a"]
+
+    monkeypatch.setattr(pm_module, "_wait_process_gone", lambda pid, timeout=10.0: False)
+
+    with pytest.raises(ProfileIsolated):
+        pm.stop_profile("account_a")
+
+    assert pm._sessions.get("account_a") is session
+    assert session.lock_handle is not None
+    assert session.state.value == "STOPPING"
+
 # ---------------------------- P1：启动时清理残留锁 ----------------------------
 def test_stale_chrome_lockfile_is_removed(pm, monkeypatch) -> None:
     """硬杀后残留的 lockfile 会让新 Chrome 直接退出，启动前必须清掉。"""

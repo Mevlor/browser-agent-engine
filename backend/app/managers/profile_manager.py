@@ -48,6 +48,7 @@ from ..utils.errors import (
     ProfileConflict,
     ProfileDisabled,
     ProfileInUse,
+    ProfileIsolated,
     ProfileNotFound,
     TaskLockTimeout,
 )
@@ -332,6 +333,17 @@ class ProfileManager:
         return self._run_in_session_thread(session, self._start_in_thread, session, profile)
 
     def _start_in_thread(self, session: _ProfileSession, profile: ProfileConfig) -> ProfileRuntimeStatus:
+        if session.state == ProfileStatus.STOPPING:
+            # 上一次强杀没能确认进程退出：进程已消失就解除隔离，否则明确拒绝启动
+            if not self._stopping_process_gone(session, profile):
+                raise ProfileIsolated(profile.id, session.last_error or "浏览器进程仍未退出")
+            self._release_lock(session)
+            session.browser = None
+            session.pid = None
+            session.state = ProfileStatus.STOPPED
+            session.last_error = None
+            self._log.info(f"Profile {profile.id} 的遗留进程已退出，隔离解除")
+
         if session.state == ProfileStatus.RUNNING and self._session_alive(session):
             return self._status_of(profile, session)
 
@@ -428,10 +440,24 @@ class ProfileManager:
             return self.get_profile_status(profile_id)
 
         session.state = ProfileStatus.STOPPING
+        error: Exception | None = None
         try:
             self._run_in_session_thread(session, self._close_browser_in_thread, session)
-        finally:
-            self._finalize_session(session)
+        except Exception as exc:  # 线程池已退出等异常，先记下，进程判定后再决定是否收尾
+            error = exc
+
+        # 进程没退出就不能释放目录锁：否则新 Chrome 会和正在退出的旧进程抢同一个 user_data_path
+        if session.pid and not _wait_process_gone(session.pid, timeout=3.0):
+            session.last_error = (
+                f"浏览器进程 {session.pid} 未在 3s 内退出，Profile 保持隔离"
+                "；请重试停止或手动结束该进程"
+            )
+            self._log.error(f"关闭 {profile_id} 时进程 {session.pid} 未退出，保留目录锁")
+            raise ProfileIsolated(profile_id, session.last_error)
+
+        self._finalize_session(session)
+        if error is not None:
+            raise error
 
         self._log.info(f"关闭浏览器: {profile_id}")
         return self.get_profile_status(profile_id)
@@ -466,7 +492,10 @@ class ProfileManager:
         """强制终止该 Profile 的浏览器进程（任务超时/取消的兜底手段）。
 
         不走 Profile 专属线程：此时该线程通常正卡在浏览器调用里，
-        直接结束进程树并释放锁，让阻塞调用尽快抛错退出，之后可重新启动。
+        直接结束进程树，让阻塞调用尽快抛错退出，之后可重新启动。
+
+        只有确认进程退出才释放目录锁。杀不掉时 Profile 停在 STOPPING 隔离态，
+        保留锁与 pid、禁止新任务，直到重试成功或进程自行退出。
 
         优先按会话记录的 pid 击杀（毫秒级）；只有拿不到 pid 或 pid 已失效时才回退到
         全进程扫描。全进程扫描在部分机器上需要数秒，期间可能有新任务启动，
@@ -486,30 +515,51 @@ class ProfileManager:
             session.last_error = "浏览器正在被强制终止"
 
         # 2) 终止进程树（按 pid 校验，毫秒级；只有完全没有会话时才回退到全量扫描）
-        killed: list[int] = []
+        target_pid: int | None = None
         if expected_pid and self._is_profile_browser(expected_pid, profile):
-            _kill_process_tree(expected_pid)
-            killed.append(expected_pid)
+            target_pid = expected_pid
         elif not had_session:
             proc = self._find_profile_process(profile)
             if proc is not None:
-                _kill_process_tree(proc.pid)
-                killed.append(proc.pid)
+                target_pid = proc.pid
 
-        # 3) 等进程真正退出后再释放目录锁，避免新 Chrome 与正在退出的 Chrome 抢同一个 user_data_path
-        gone = _wait_process_gone(expected_pid)
+        killed: list[int] = []
+        if target_pid is not None:
+            _kill_process_tree(target_pid)
+            killed.append(target_pid)
+
+        # 3) 等待「实际被杀的进程」退出；没有 pid 说明本来就没有要等的进程
+        gone = _wait_process_gone(target_pid)
 
         if session is not None:
+            if not gone:
+                # 杀不掉：保留会话、pid 与目录锁，Profile 停在 STOPPING 隔离态
+                session.browser = None
+                session.pid = target_pid
+                session.state = ProfileStatus.STOPPING
+                session.last_error = (
+                    f"浏览器进程 {target_pid} 未在限定时间内退出，Profile 已隔离："
+                    "不会启动新浏览器，也不会释放目录锁；请重试强制终止或手动结束该进程"
+                )
+                self._log.error(
+                    f"强制终止 {profile_id} 未完成：进程 {target_pid} 仍在，Profile 进入隔离态"
+                )
+                return self._status_of(profile, session)
+
             session.browser = None
             session.pid = None
             session.state = ProfileStatus.ERROR
             session.last_error = "浏览器被强制终止"
             self._finalize_session(session)
 
-        if not gone:
-            self._log.warning(f"强制终止 {profile_id}：进程 {expected_pid} 10s 内未退出，仍释放锁")
         self._log.warning(f"强制终止 {profile_id}，结束进程: {killed}")
         return self.get_profile_status(profile_id)
+
+    def _stopping_process_gone(self, session: _ProfileSession, profile: ProfileConfig) -> bool:
+        """隔离态下确认进程是否真的消失：记录的 pid 和目录匹配进程都要查。"""
+        if session.pid and not _wait_process_gone(session.pid, timeout=0.5):
+            return False
+        return self._find_profile_process(profile) is None
 
     @staticmethod
     def _is_profile_browser(pid: int, profile: ProfileConfig) -> bool:

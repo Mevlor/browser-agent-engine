@@ -119,6 +119,7 @@ export interface SystemStatus {
   workflows: { total: number; enabled: number; invalid: number };
   tasks: Record<TaskStatus, number>;
   scheduler: SchedulerStatus;
+  auth: { token_required: boolean };
   server: { host: string; port: number; source: 'cli' | 'config' };
   cleanup: {
     last_run: string | null;

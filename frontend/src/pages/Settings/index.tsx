@@ -93,8 +93,16 @@ export default function Settings() {
   const testToken = async () => {
     setTokenBusy(true);
     try {
-      const ok = await api.testToken(token.trim());
-      message[ok ? 'success' : 'error'](ok ? '令牌有效' : '令牌无效，或服务端尚未配置/重启生效');
+      const result = await api.testToken(token.trim());
+      if (result === 'disabled') {
+        message.warning('服务端当前未启用鉴权（保存后需重启服务才会生效）');
+      } else if (result === 'ok') {
+        message.success('令牌有效');
+      } else {
+        message.error('令牌无效；若刚刚修改，请重启服务后再试');
+      }
+    } catch (exc) {
+      message.error(extractError(exc));
     } finally {
       setTokenBusy(false);
     }

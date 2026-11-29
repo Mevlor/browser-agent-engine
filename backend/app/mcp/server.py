@@ -83,14 +83,20 @@ def submit_task(
     params: dict[str, Any] | None = None,
     workflow_version: str | None = None,
     timeout: int | None = None,
+    max_runtime: int | None = None,
 ) -> dict[str, Any]:
-    """提交任务。参数在提交时按 manifest 校验，返回 task_id 与初始状态。"""
+    """提交任务。参数在提交时按 manifest 校验，返回 task_id 与初始状态。
+
+    timeout 是空闲超时（心跳可延长），max_runtime 是绝对运行上限（心跳不能突破）；
+    两者填 0 都表示不限制。
+    """
     task = get_engine_ref().submit_task(
         profile_id=profile,
         workflow_id=workflow,
         params=params or {},
         workflow_version=workflow_version,
         timeout=timeout,
+        max_runtime=max_runtime,
     )
     return {"success": True, "task_id": task.id, "status": task.status.value}
 

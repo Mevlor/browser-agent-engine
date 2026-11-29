@@ -18,6 +18,7 @@ def submit_task(payload: TaskSubmitRequest, engine: BrowserAgentEngine = Depends
         params=payload.params,
         workflow_version=payload.workflow_version,
         timeout=payload.timeout,
+        max_runtime=payload.max_runtime,
     )
     return {"success": True, "task_id": task.id, "status": task.status.value}
 

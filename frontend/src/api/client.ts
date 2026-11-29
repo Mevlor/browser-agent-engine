@@ -41,12 +41,15 @@ export function extractError(error: unknown): string {
 export const api = {
   // ---- system ----
   systemStatus: async (): Promise<SystemStatus> => (await http.get('/system/status')).data,
-  testToken: async (token: string): Promise<boolean> => {
+  testToken: async (token: string): Promise<'ok' | 'invalid' | 'disabled'> => {
+    // 先确认服务端运行时是否真的启用了鉴权，否则任何令牌都会「通过」
+    const status = (await http.get('/system/status')).data as SystemStatus;
+    if (!status.auth?.token_required) return 'disabled';
     try {
       await http.get('/system/status', { headers: { 'X-Auth-Token': token } });
-      return true;
+      return 'ok';
     } catch {
-      return false;
+      return 'invalid';
     }
   },
   metrics: async (days = 7): Promise<Metrics> => (await http.get('/system/metrics', { params: { days } })).data,

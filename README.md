@@ -451,7 +451,7 @@ python scripts/server.py --port 8010     # 换端口
 | `POST /api/workflows/rescan` | 立即重新扫描 Workflow 目录 |
 | `GET /api/workflows/export?workflow_id=` | 导出 Workflow ZIP |
 | | `POST /api/workflows/{id}/enable` \| `/disable` | 启停 |
-| Task | `POST /api/tasks` | 提交任务，返回 `task_id` 与初始状态；`timeout` 缺省用 Workflow/系统默认，`0` 表示不限制 |
+| Task | `POST /api/tasks` | 提交任务，返回 `task_id` 与初始状态；`timeout` 缺省用 Workflow/系统默认，`max_runtime` 为绝对运行上限（心跳不能突破），两者填 `0` 都表示不限制 |
 | | `GET /api/tasks?profile=&workflow=&status=&limit=&offset=` | 列表（`total` 为真实总数，支持翻页） |
 | | `GET /api/tasks/{id}` | 详情 |
 | | `POST /api/tasks/{id}/cancel` \| `/retry` | 取消 / 重试 |
@@ -569,16 +569,16 @@ python -m pytest -q
 BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 ```
 
-实测结果（2026-11-28）：
+实测结果（2026-11-29）：
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 124 passed（config 6 + profiles 20 + executor 9 + workflows 24 + scheduler 27 + api 38） |
+| 单元测试 | 130 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 40） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 11 个工具齐全，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
 | 前端实机验证 | 无头 Chrome 加载 4 个页面；通过界面提交 `utility/wait` → SUCCESS，抽屉显示 6 条日志与参数 |
-| 整体验收脚本 | `scripts/acceptance.py` 39/39 通过（含 MCP 三客户端、硬杀进程恢复） |
+| 整体验收脚本 | `scripts/acceptance.py` 41/41 通过（含 MCP 三客户端、硬杀进程恢复） |
 | 本轮加固 | 空参/严格类型拦截、错误摘要脱敏、helper 热加载补全、指标聚合、清理状态可见、时间字段带时区 |
 | 阶段一演示 | 全部通过；两个 Profile 并发启动 1.47s；两个任务并发 2.35s |
 | 阶段二演示 | 全部通过；同一 `export_orders` 在 account_a/account_b 并发执行，日期过滤 4→2 行 |
@@ -596,7 +596,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 ### 文档第十九章验收结果
 
-`python scripts/acceptance.py` 实测 **39/39 通过**（2026-11-28）：
+`python scripts/acceptance.py` 实测 **41/41 通过**（2026-11-29）：
 
 | 验收项 | 结果与关键数据 |
 |---|---|
@@ -708,7 +708,8 @@ cd frontend && npm run build
 | 限制 | 说明 |
 |---|---|
 | 鉴权是可选的最小实现 | 默认无令牌、只监听 `127.0.0.1`；对外监听必须显式开启 `allow_remote` 并配置 `auth_token`。`/api/*`、`/mcp` 走 `X-Auth-Token`，`/files/*` 走 10 分钟有效的签名链接（API 返回的 URL 已带 `exp`/`sig`）。令牌是单一共享密钥，没有用户体系与权限分级 |
-| 卡死线程优先异步终止，极端情况才放弃 | 超时后先协作取消；宽限期结束仍未退出时，向**该任务的执行线程**注入异步异常（`PyThreadState_SetAsyncExc`），只影响这一个任务，Profile 线程与其他 Profile 不受影响，任务标 `TIMEOUT`。仅当线程卡在单个无超时的 C 调用里（如裸 `socket.recv`、无超时锁）时异常送不到，才退回「强杀浏览器 → 宽限 `abandon_after` 后放弃」，此时计入 `orphaned_threads`；累计 `max_orphans`（默认 5）后调度器降级，由 `scripts/watchdog.py` 在空闲时重启释放 |
+| 卡死线程优先异步终止，极端情况才放弃 | 超时后先协作取消；宽限期结束仍未退出时，向**该任务的执行线程**注入异步异常（`PyThreadState_SetAsyncExc`），只影响这一个任务，Profile 线程与其他 Profile 不受影响，任务标 `TIMEOUT`。仅当线程卡在单个无超时的 C 调用里（如裸 `socket.recv`、无超时锁）时异常送不到，才退回「强杀浏览器 → 宽限 `abandon_after` 后放弃」，此时计入 `orphaned_threads`；累计 `max_orphans`（默认 5）后调度器降级，由 `scripts/watchdog.py` 在空闲时重启释放。**这是最后的应急手段**：异步异常只是请求，若 Workflow 自己 `except BaseException` 吞掉或正持有锁做多步写入，无法保证业务操作没有半成品 |
+| 强杀失败时 Profile 进入隔离态 | 强制终止后必须确认进程真正退出才释放目录锁。10 秒内未退出时 Profile 停在 `STOPPING`，保留锁与 `pid`、拒绝新任务（409），直到重试强杀成功或进程自行退出；进程消失后下一次启动自动解除隔离。不复用「杀不掉还放行」的行为，避免两个 Chrome 同时写同一个 `user_data_path` |
 | 单实例锁按数据库目录 | 同一数据库只允许一个引擎实例；换端口不能绕过，也不支持多机共享同一数据库 |
 | 任务记录不做清理 | 产物与日志按保留天数清理，但 `tasks` 表长期保留（用于历史查询） |
 
@@ -718,7 +719,8 @@ cd frontend && npm run build
 
 1. **真实业务适配**：把示例 Workflow 的选择器替换成实际店铺后台，用真实账号跑一轮「导出订单 + 同步商品」，确认登录态、下载与失败截图符合预期。这是唯一还没用真实站点验证的部分。
 2. **真实三客户端联调**：验收脚本已模拟 3 个 MCP 会话；把同一个 `http://127.0.0.1:8000/mcp` 配到 Codex / Trae / WorkBuddy 再跑一遍更稳妥。
-3. **稳定性打磨**：超时任务的浏览器回收时机、Chrome 异常退出后的自动重连策略、SQLite 与日志的长期增长清理。
-4. **可选增强**：任务日志 SSE 推送（当前 2s 轮询已够用）、Workflow 选择器的可视化调试、任务执行录屏。
+3. **Workflow 子进程隔离（v1.1）**：把 Workflow 执行搬到独立子进程，卡死时直接 `terminate()`，不再依赖线程异步异常。代价是 `browser` 不能跨进程传递（子进程自行连 CDP）、日志/产物/心跳走 IPC、每任务多一次进程启动开销。
+4. **稳定性打磨**：超时任务的浏览器回收时机、Chrome 异常退出后的自动重连策略、SQLite 与日志的长期增长清理。
+5. **可选增强**：任务日志 SSE 推送（当前 2s 轮询已够用）、Workflow 选择器的可视化调试、任务执行录屏。
 
 > 已完成的功能补齐：Workflow 导出 ZIP、`launch_timeout` 生效、服务单实例锁、产物/日志按 30 天清理（可配置）、Profile 编辑、任务真实分页、产物打包下载。
