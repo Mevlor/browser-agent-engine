@@ -67,6 +67,7 @@ class SpaStaticFiles(StaticFiles):
             return await super().get_response("index.html", scope)
         return response
 
+
 #: 异常 -> HTTP 状态码
 ERROR_STATUS: tuple[tuple[tuple[type[Exception], ...], int], ...] = (
     ((ProfileNotFound, WorkflowNotFound, TaskNotFound), 404),
@@ -146,14 +147,22 @@ def create_app(
                 request.scope["raw_path"] = b"/mcp/"
             return await call_next(request)
 
-    # 配置了访问令牌才启用校验；默认空令牌 = 只依赖回环地址边界
+    # 配置了访问令牌才启用校验；默认空令牌 = 只依赖回环地址边界。
+    # 任务产物包含下载文件、截图等潜在敏感信息，必须与 API 使用相同的鉴权边界。
     token = (settings.server.auth_token or "").strip()
     if token:
 
         @app.middleware("http")
         async def require_token(request: Request, call_next):
             path = request.url.path
-            protected = path == "/api" or path.startswith("/api/") or path == "/mcp" or path.startswith("/mcp/")
+            protected = (
+                path == "/api"
+                or path.startswith("/api/")
+                or path == "/mcp"
+                or path.startswith("/mcp/")
+                or path == "/files"
+                or path.startswith("/files/")
+            )
             if protected:
                 supplied = request.headers.get("x-auth-token", "")
                 if not supplied:
