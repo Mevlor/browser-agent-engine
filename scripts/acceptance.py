@@ -160,6 +160,10 @@ class Server:
 
 # ---------------------------- Mock 站点 ----------------------------
 ORDERS_HTML = """<!doctype html><html><head><meta charset="utf-8"><title>订单管理</title></head><body>
+<div>
+  <input id="kw" name="q" placeholder="订单号">
+  <button id="export-btn">导出订单</button>
+</div>
 <table>
   <thead><tr><th>日期</th><th>订单号</th><th>金额</th></tr></thead>
   <tbody>
@@ -288,6 +292,7 @@ async def mcp_client_job(index: int, profile: str, seconds: int) -> dict:
                 "client": index,
                 "server": info.server_info.name,
                 "tools": len(tools),
+                "tool_names": sorted(tools),
                 "task_id": task_id,
                 "status": status,
             }
@@ -295,6 +300,24 @@ async def mcp_client_job(index: int, profile: str, seconds: int) -> dict:
 
 async def run_mcp_clients(count: int, profile: str, seconds: int) -> list[dict]:
     return await asyncio.gather(*(mcp_client_job(i, profile, seconds) for i in range(count)))
+
+
+async def inspect_via_mcp(profile: str, url: str) -> dict:
+    from mcp.client.session import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    async with streamable_http_client(f"{BASE}/mcp") as streams:
+        async with ClientSession(streams[0], streams[1]) as session:
+            await session.initialize()
+            result = await session.call_tool(
+                "inspect_page", {"profile": profile, "url": url, "max_elements": 30}
+            )
+            structured = getattr(result, "structured_content", None)
+            if isinstance(structured, dict):
+                if set(structured) == {"result"}:
+                    return structured["result"]
+                return structured
+            return json.loads(result.content[0].text)
 
 
 # ---------------------------- 验收步骤 ----------------------------
@@ -436,7 +459,17 @@ def test_multi_client() -> None:
         check(item["status"] == "SUCCESS", f"客户端 {item['client']} 任务成功", item["task_id"])
     check(len({item["task_id"] for item in results}) == 3, "三个客户端任务互不相同")
     check(all(item["server"] == "browser-agent-engine" for item in results), "连接同一个 MCP 服务")
-    check(all(item["tools"] == 11 for item in results), "MCP 工具数量一致（11 个）")
+    check(all(item["tools"] == results[0]["tools"] for item in results), f"MCP 工具数量一致（{results[0]['tools']} 个）")
+    expected = {
+        "inspect_page",
+        "get_workflow_source",
+        "get_failure_context",
+        "submit_task",
+        "get_task_result",
+        "cancel_task",
+    }
+    missing = sorted(expected - set(results[0]["tool_names"]))
+    check(not missing, "MCP 关键工具齐全", f"缺少 {missing}" if missing else "")
     check(elapsed >= 2.5, "同一 Profile 的任务被串行调度", f"耗时 {elapsed:.2f}s")
 
 
@@ -527,6 +560,33 @@ def test_errors(mock_url: str) -> None:
         check(revived_final["status"] == "SUCCESS", "崩溃后可重新拉起浏览器执行任务")
 
 
+def test_inspect_page(mock_url: str) -> None:
+    step("9. 页面检查（给 AI 的选择器）")
+    data = asyncio.run(inspect_via_mcp("account_a", mock_url))
+    check(bool((data.get("url") or "").strip()), "打开目标页面", data.get("url") or "")
+
+    elements = data.get("elements") or []
+    check(len(elements) >= 2, "返回可交互元素", f"{len(elements)} 个")
+
+    button = next((e for e in elements if (e.get("text") or "").strip() == "导出订单"), None)
+    check(button is not None, "识别按钮文字")
+    if button:
+        xpath = button.get("xpath") or ""
+        stable = any(
+            mark in xpath
+            for mark in ("@id=", "@name=", "@data-", "@aria-label=", "normalize-space()")
+        )
+        check(stable, "按钮 XPath 使用稳定特征", xpath)
+
+    field = next((e for e in elements if e.get("id") == "kw"), None)
+    check(field is not None, "识别输入框")
+    if field:
+        check(field.get("xpath") == '//*[@id="kw"]', "输入框 XPath 优先用 id", field.get("xpath") or "")
+
+    text = data.get("text") or ""
+    check("订单管理" in text or "ORD-1001" in text, "返回可见文本")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Browser Agent Engine 整体验收")
     parser.add_argument("--keep-browser", action="store_true", help="结束后保留浏览器")
@@ -547,6 +607,7 @@ def main(argv: list[str] | None = None) -> int:
         test_multi_client()
         test_web()
         test_errors(mock_url)
+        test_inspect_page(mock_url)
     except Exception as exc:
         record("验收执行", False, f"{type(exc).__name__}: {exc}")
         import traceback

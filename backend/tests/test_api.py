@@ -5,6 +5,7 @@ import json
 import os
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -384,8 +385,56 @@ def test_mcp_tools_use_same_engine(client) -> None:
     assert limited_task["max_runtime_seconds"] == 11
 
 
-# ---------------------------- 新增能力：导出 / 编辑 / 分页 / 打包 / 清理 ----------------------------
-def test_workflow_export(client) -> None:
+# ---------------------------- AI 管理面：源码与失败现场 ----------------------------
+def test_get_workflow_source_returns_code_and_manifest(client) -> None:
+    from app.mcp.server import get_workflow_source
+
+    source = get_workflow_source("demo/echo")
+
+    assert source["id"] == "demo/echo"
+    assert source["valid"] is True
+    assert "def execute" in source["code"]
+    assert json.loads(source["manifest"])["id"] == "demo/echo"
+    assert "manifest.json" in source["files"]
+    assert Path(source["path"]).is_dir()
+
+
+def test_get_failure_context_for_business_error(client) -> None:
+    from app.mcp.server import get_failure_context
+
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    submitted = client.post(
+        "/api/tasks", json={"workflow": "demo/fail", "profile": "account_a"}
+    ).json()
+    final = wait_task(client, submitted["task_id"])
+
+    assert final["status"] == "FAILED"
+    assert "诊断: business_error" in final["error"]
+
+    context = get_failure_context(submitted["task_id"])
+    assert context["available"] is True
+    assert context["diagnosis"]["code"] == "business_error"
+    assert context["dom_file"] is None
+    assert context["screenshot"]
+    assert context["screenshot_url"].startswith("/files/screenshots/")
+    assert context["context_url"].startswith("/files/screenshots/")
+
+
+def test_get_failure_context_when_nothing_captured(client) -> None:
+    from app.mcp.server import get_failure_context
+
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    submitted = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "ok"}},
+    ).json()
+    wait_task(client, submitted["task_id"])
+
+    context = get_failure_context(submitted["task_id"])
+    assert context["available"] is False
+
+
+# ---------------------------- 新增能力：导出 / 编辑 / 分页 / 打包 / 清理 ----------------------------def test_workflow_export(client) -> None:
     resp = client.get("/api/workflows/export", params={"workflow_id": "demo/echo"})
     assert resp.status_code == 200
     assert resp.headers["content-type"] == "application/zip"
@@ -608,11 +657,13 @@ def test_task_error_is_summary_and_traceback_only_in_logs(client) -> None:
     final = wait_task(client, task["task_id"])
 
     assert final["status"] == "FAILED"
-    # 对外只给一行摘要，不含堆栈与本机绝对路径
+    # 对外只给摘要行（含失败分类），不含堆栈与本机绝对路径
     assert "Traceback" not in final["error"]
     assert "File \"" not in final["error"]
     assert "AI项目" not in final["error"]
-    assert len(final["error"].splitlines()) <= 3
+    lines = final["error"].splitlines()
+    assert len(lines) <= 5
+    assert any(line.startswith("诊断: ") for line in lines)
 
     logs = client.get(f"/api/tasks/{task['task_id']}/logs").json()["items"]
     text = "\n".join(item["message"] for item in logs)

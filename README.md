@@ -73,7 +73,7 @@ Browser Agent Engine/
 │   │   ├── scheduler/task_scheduler.py # Profile 队列 + 全局并发 + 超时取消
 │   │   ├── executor/drission_executor.py # Tab 交付、按 ID 执行、结果归一化
 │   │   ├── api/                        # FastAPI 路由（profiles/workflows/tasks/results/system）
-│   │   ├── mcp/server.py               # MCP Server（11 个工具，挂载在 /mcp）
+│   │   ├── mcp/server.py               # MCP Server（14 个工具，挂载在 /mcp）
 │   │   ├── models/                     # Profile / Workflow / Task / API 数据模型
 │   │   ├── main.py                     # FastAPI 入口（lifespan 创建唯一 Engine）
 │   │   └── utils/                      # 日志、路径、异常、清理
@@ -515,7 +515,7 @@ url = "http://127.0.0.1:8000/mcp"
 
 多个客户端连接同一个 URL，服务端仍是同一个调度实例，不会出现多套浏览器管理。
 
-自检（会验证 11 个工具是否齐全，可选真实提交一个任务）：
+自检（会验证 MCP 工具是否齐全，可选真实提交一个任务）：
 
 ```bash
 python scripts/check_mcp.py
@@ -523,6 +523,26 @@ python scripts/check_mcp.py --submit --profile account_a
 ```
 
 > 说明：列表型工具返回结构化内容 `{"result": [...]}`；单个对象的工具直接返回对象。MCP 2.x SDK 已把 `FastMCP` 更名为 `MCPServer`，本项目的用法见 `backend/app/mcp/server.py`。
+
+### 给 AI 的页面与失败现场能力
+
+| 工具 | 用途 |
+|---|---|
+| `inspect_page` | 在指定 Profile 打开页面，返回可交互元素（a/button/input/select/textarea/`[role]`）与推荐的 **XPath + CSS**，附带可见文本、iframe、截断标记 |
+| `get_workflow_source` | 只读返回 manifest、入口代码、辅助模块与 README。改代码前先读，避免盲改 |
+| `get_failure_context` | 返回失败任务最近一次的诊断、堆栈、参数、DOM 与截图地址 |
+
+`inspect_page` 的选择器规则：`id` > `name` > `data-*` > `aria-label` > 精确文字；不使用 `//div[3]/div[2]` 这类位置路径，也不会把哈希 class（`css-xxx`、`sc-xxx`、长随机串）放进 CSS 建议。单次最多返回 80 个元素，整页文本截断到 1500 字。
+
+失败现场与截图同名，落在 `screenshots/<task_id>/`：
+
+- `failure_xxx.json`：诊断、错误类型与堆栈、参数（口令字段打码）、URL/标题、DOM 与截图文件名
+- `failure_xxx.html`：**只在「元素找不到」时保存**，完整渲染后的 DOM，上限 2MB
+- `failure_xxx.png`：截图
+
+诊断顺序固定为 **登录态 → 元素 → 导航 → 浏览器 → 业务 → 未知**：登录失效的页面上同样找不到目标按钮，先判元素会把 AI 引向错误的选择器。分类为 `auth_expired`、`selector_not_found`、`navigation_failed`、`browser_error`、`business_error`、`unknown`，每类都带一句 `advice` 说明该不该改代码。
+
+> 当前只开放读能力：新建/修改 Workflow、快照回滚属于下一批。
 
 ## 十一、Web 管理后台
 
@@ -573,12 +593,12 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 130 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 40） |
+| 单元测试 | 155 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 42 + inspection 6 + failure 17） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
-| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 11 个工具齐全，`submit_task` 真实执行成功 |
+| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 14 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
 | 前端实机验证 | 无头 Chrome 加载 4 个页面；通过界面提交 `utility/wait` → SUCCESS，抽屉显示 6 条日志与参数 |
-| 整体验收脚本 | `scripts/acceptance.py` 41/41 通过（含 MCP 三客户端、硬杀进程恢复） |
+| 整体验收脚本 | `scripts/acceptance.py` 49/49 通过（含 MCP 三客户端、页面检查、硬杀进程恢复） |
 | 本轮加固 | 空参/严格类型拦截、错误摘要脱敏、helper 热加载补全、指标聚合、清理状态可见、时间字段带时区 |
 | 阶段一演示 | 全部通过；两个 Profile 并发启动 1.47s；两个任务并发 2.35s |
 | 阶段二演示 | 全部通过；同一 `export_orders` 在 account_a/account_b 并发执行，日期过滤 4→2 行 |
@@ -590,13 +610,17 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 `tests/test_api.py` 覆盖：系统状态/配置热更新（忙时拒绝）、Profile 增查与启停、Workflow 列表/详情/启停、ZIP 导入与路径穿越拦截、任务提交/轮询/结果/日志/产物下载、参数校验错误映射、排队取消、失败重试、MCP 工具与 REST 共用同一 Engine、空参与严格类型被 400 拒绝、错误摘要不含堆栈与本机路径（堆栈仅进日志）、指标聚合、令牌鉴权。
 
+`tests/test_inspection.py` 覆盖：页面检查返回体组装、裸 XPath 自动补 `xpath:` 前缀、等待目标缺失时标记 `wait_for_found=false`、非 http 地址拒绝、页面打不开与脚本返回异常。
+
+`tests/test_failure_context.py` 覆盖：六类诊断判定与顺序（登录页优先于元素缺失）、普通页面右上角「登录」按钮不误判、密码框 + 登录字样才判登录失效、仅元素类错误保存 DOM、参数口令字段打码。
+
 `tests/test_live_scheduler.py` 覆盖：真实 Chrome 下的同 Profile 排队、跨 Profile 重叠执行、执行超时。
 
 `tests/test_live_profiles.py` 覆盖：两个独立 Profile 并发启动、端口/目录/进程互不相同、同一 Workflow 在两个 Profile 上复用、localStorage 关闭重启后保留、关闭后进程回收、引擎重启接管同一浏览器进程、真实示例 Workflow 产物正确。
 
 ### 文档第十九章验收结果
 
-`python scripts/acceptance.py` 实测 **41/41 通过**（2026-11-29）：
+`python scripts/acceptance.py` 实测 **49/49 通过**（2026-11-29）：
 
 | 验收项 | 结果与关键数据 |
 |---|---|

@@ -61,6 +61,10 @@ class ProfileInUse(BrowserAgentError):
         super().__init__(f"{msg}。{detail}".strip())
 
 
+class InspectError(BrowserAgentError):
+    """页面结构检查失败（地址非法、打不开、脚本无返回）。"""
+
+
 class ProfileIsolated(BrowserAgentError):
     """强制终止未能确认浏览器进程退出，Profile 处于隔离态。"""
 

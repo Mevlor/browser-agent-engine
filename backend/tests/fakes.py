@@ -4,6 +4,21 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+
+class _FakeWait:
+    def __init__(self, tab: "FakeTab"):
+        self._tab = tab
+
+    def doc_loaded(self, timeout: float = 0) -> bool:
+        return True
+
+    def eles_loaded(self, locator: str, timeout: float = 0) -> bool:
+        self._tab.wait_locators.append(locator)
+        if not self._tab.wait_for_ok:
+            raise RuntimeError(f"等待元素超时: {locator}")
+        return True
 
 
 class FakeTab:
@@ -13,6 +28,13 @@ class FakeTab:
         self.title = ""
         self.closed = False
         self.screenshot_path: str | None = None
+        self.html = getattr(browser, "tab_html", "<html><body>fake</body></html>")
+        #: run_js 的返回值，测试可直接替换（也可在 browser.js_result 上预设）
+        self.js_result: Any = getattr(browser, "js_result", {})
+        self.js_scripts: list[str] = []
+        self.wait_for_ok = getattr(browser, "wait_for_ok", True)
+        self.wait_locators: list[str] = []
+        self.wait = _FakeWait(self)
 
     def get(self, url: str) -> bool:
         self.url = url
@@ -32,6 +54,12 @@ class FakeTab:
         self.screenshot_path = path
         return path
 
+    def run_js(self, script: str, *args, **kwargs):
+        self.js_scripts.append(script)
+        if callable(self.js_result):
+            return self.js_result(script)
+        return self.js_result
+
     def ele(self, locator: str, **kwargs):
         raise RuntimeError("fake tab 没有真实 DOM")
 
@@ -45,6 +73,11 @@ class FakeBrowser:
         self.states = SimpleNamespace(is_alive=True, is_existed=True, is_headless=False)
         self.closed = False
         self.tabs: list[FakeTab] = []
+        self.last_tab: FakeTab | None = None
+        #: 供页面检查测试预设 run_js 返回值 / 等待行为
+        self.js_result: Any = {}
+        self.tab_html = "<html><body>fake</body></html>"
+        self.wait_for_ok = True
         FakeBrowser.instances.append(self)
 
     def new_tab(self, url: str | None = None) -> FakeTab:
@@ -52,6 +85,7 @@ class FakeBrowser:
         if url:
             tab.get(url)
         self.tabs.append(tab)
+        self.last_tab = tab
         return tab
 
     @property

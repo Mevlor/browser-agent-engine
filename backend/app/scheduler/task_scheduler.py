@@ -694,6 +694,9 @@ class TaskScheduler:
                 details.append(f"URL: {redact_paths(exc.url)}")
             if exc.screenshot:
                 details.append(f"失败截图: {Path(exc.screenshot).name}")
+            diagnosis = (exc.details or {}).get("diagnosis") or {}
+            if diagnosis.get("code"):
+                details.append(f"诊断: {diagnosis['code']}")
             message = "\n".join(details)
             trace = exc.traceback_text
         else:

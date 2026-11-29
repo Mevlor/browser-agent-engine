@@ -62,6 +62,26 @@ def stop_profile(profile_id: str) -> dict[str, Any]:
     return get_engine_ref().stop_profile(profile_id)
 
 
+# ---------------------------- 页面检查 ----------------------------
+@mcp_server.tool()
+def inspect_page(
+    profile: str,
+    url: str,
+    wait_for: str | None = None,
+    max_elements: int = 80,
+) -> dict[str, Any]:
+    """打开页面并返回可交互元素（含推荐的 XPath 与 CSS），用于编写或修复 Workflow。
+
+    XPath 优先按 id/name/data-*/aria-label/文字生成，不使用位置路径；
+    哈希 class 不会出现在 CSS 建议里。wait_for 支持 `//...` 这种裸 XPath，
+    也支持 `css:...`，页面加载后最多等 20 秒。
+    Profile 正在执行任务时会被拒绝，请先换一个空闲 Profile。
+    """
+    return get_engine_ref().inspect_page(
+        profile, url, wait_for=wait_for, max_elements=max_elements
+    )
+
+
 # ---------------------------- Workflow ----------------------------
 @mcp_server.tool()
 def list_workflows(category: str | None = None) -> list[dict[str, Any]]:
@@ -73,6 +93,15 @@ def list_workflows(category: str | None = None) -> list[dict[str, Any]]:
 def get_workflow_info(workflow_id: str, version: str | None = None) -> dict[str, Any]:
     """查看 Workflow 详情：参数定义、版本、README、校验结果。"""
     return get_engine_ref().get_workflow(workflow_id, version)
+
+
+@mcp_server.tool()
+def get_workflow_source(workflow_id: str, version: str | None = None) -> dict[str, Any]:
+    """读取 Workflow 的 manifest、入口代码、辅助模块与 README。
+
+    修改代码前必须先读，否则是在盲改。返回的 path 是 Workflow 目录的绝对路径。
+    """
+    return get_engine_ref().get_workflow_source(workflow_id, version)
 
 
 # ---------------------------- Task ----------------------------
@@ -121,6 +150,17 @@ def get_task_status(task_id: str) -> dict[str, Any]:
 def get_task_result(task_id: str) -> dict[str, Any]:
     """获取任务结果：result 数据、失败信息、截图与下载文件清单。"""
     return get_engine_ref().get_task_result(task_id)
+
+
+@mcp_server.tool()
+def get_failure_context(task_id: str) -> dict[str, Any]:
+    """获取失败任务的现场：诊断分类、堆栈、参数、DOM 与截图地址。
+
+    先看 diagnosis.code 再决定是否改代码：
+    auth_expired 表示登录态失效，改选择器没有意义；
+    只有 selector_not_found 才值得按 dom_url 重新确认页面结构。
+    """
+    return get_engine_ref().get_failure_context(task_id)
 
 
 @mcp_server.tool()

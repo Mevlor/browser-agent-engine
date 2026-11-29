@@ -23,6 +23,7 @@ from loguru import logger
 
 from ..database.database import Database
 from ..executor.drission_executor import DrissionExecutor
+from ..executor.inspection import inspect_page as _inspect_page
 from ..managers.profile_manager import ProfileManager
 from ..managers.task_manager import TaskManager
 from ..managers.workflow_package import export_workflow_zip, import_workflow_zip
@@ -32,7 +33,7 @@ from ..models.task import TaskInfo, TaskStatus
 from ..models.workflow import WorkflowInfo
 from ..scheduler.task_scheduler import TaskScheduler
 from ..utils.cleanup import cleanup_artifacts
-from ..utils.errors import BrowserAgentError, EngineAlreadyRunning, TaskStateError
+from ..utils.errors import BrowserAgentError, EngineAlreadyRunning, InspectError, TaskStateError
 from ..utils.paths import is_within
 from .config import Settings, load_settings, save_settings
 from .signing import sign_path
@@ -259,6 +260,54 @@ class BrowserAgentEngine:
         filename = f"{info.id.replace('/', '_')}-{info.version}.zip"
         return export_workflow_zip(Path(info.path), filename)
 
+    def get_workflow_source(self, workflow_id: str, version: str | None = None) -> dict[str, Any]:
+        """读取 Workflow 源码，供 AI 修改前确认现状。
+
+        只读 Workflow 目录内的文件；辅助模块按目录递归读取并限制总大小。
+        """
+        info = self.registry.get_workflow(workflow_id, version)
+        root = Path(info.path).resolve()
+
+        def read(relative: str, limit: int) -> str | None:
+            path = (root / relative).resolve()
+            if not is_within(path, root) or not path.is_file():
+                return None
+            return path.read_text(encoding="utf-8", errors="replace")[:limit]
+
+        entry_path = (root / info.entry).resolve()
+        extras: dict[str, str] = {}
+        budget = 400_000
+        for path in sorted(root.rglob("*.py")):
+            resolved = path.resolve()
+            if resolved == entry_path or not is_within(resolved, root):
+                continue
+            relative = resolved.relative_to(root).as_posix()
+            content = read(relative, 120_000)
+            if content is None:
+                continue
+            if len(content) > budget:
+                break
+            extras[relative] = content
+            budget -= len(content)
+
+        return {
+            "id": info.id,
+            "version": info.version,
+            "path": str(root),
+            "valid": info.valid,
+            "error": info.error,
+            "manifest": read("manifest.json", 200_000),
+            "entry": info.entry,
+            "code": read(info.entry, 400_000),
+            "readme": read("README.md", 100_000),
+            "extra_files": extras,
+            "files": sorted(
+                path.relative_to(root).as_posix()
+                for path in root.rglob("*")
+                if path.is_file() and is_within(path, root)
+            ),
+        }
+
     # ---------------------------- Task ----------------------------
     def submit_task(
         self,
@@ -372,6 +421,74 @@ class BrowserAgentEngine:
 
     def list_task_files(self, task_id: str) -> list[dict[str, Any]]:
         return self._list_artifacts(self.settings.downloads_dir / task_id, f"/files/downloads/{task_id}")
+
+    def get_failure_context(self, task_id: str) -> dict[str, Any]:
+        """读取任务最近一次失败现场：诊断、堆栈、参数、DOM 与截图地址。"""
+        directory = Path(self.settings.screenshots_dir) / task_id
+        candidates = sorted(
+            directory.glob("failure_*.json"),
+            key=lambda path: path.stat().st_mtime_ns,
+        )
+        if not candidates:
+            # 没有现场时再校验任务，任务不存在仍然返回 404 语义
+            self.tm.get_task(task_id)
+            return {
+                "task_id": task_id,
+                "available": False,
+                "message": "该任务没有保存失败现场（成功、取消、超时，或失败时未开启采集）",
+            }
+
+        latest = candidates[-1]
+        try:
+            data = json.loads(latest.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raise BrowserAgentError(f"失败现场文件无法解析: {latest.name}（{exc}）") from exc
+
+        data["available"] = True
+        data["context_file"] = latest.name
+        data["context_url"] = sign_path(
+            f"/files/screenshots/{task_id}/{latest.name}", self._runtime_auth_token
+        )
+        if data.get("dom_file"):
+            data["dom_url"] = sign_path(
+                f"/files/screenshots/{task_id}/{data['dom_file']}", self._runtime_auth_token
+            )
+        if data.get("screenshot"):
+            data["screenshot_url"] = sign_path(
+                f"/files/screenshots/{task_id}/{data['screenshot']}", self._runtime_auth_token
+            )
+        return data
+
+    # ---------------------------- 页面检查 ----------------------------
+    def inspect_page(
+        self,
+        profile_id: str,
+        url: str,
+        *,
+        wait_for: str | None = None,
+        max_elements: int = 80,
+    ) -> dict[str, Any]:
+        """在指定 Profile 里打开页面，返回可交互元素与选择器建议。
+
+        用于 AI 编写/修复 Workflow 前确认页面结构。Profile 正在执行任务时直接拒绝，
+        避免把检查排到任务后面等几分钟。
+        """
+        status = self.pm.get_profile_status(profile_id)
+        if status.current_task_id:
+            raise InspectError(
+                f"Profile {profile_id} 正在执行任务 {status.current_task_id}，"
+                "请换一个空闲 Profile，或等任务结束后再检查页面"
+            )
+        self.pm.start_profile(profile_id)
+        return self.pm.run_in_profile_thread(
+            profile_id, self._inspect_in_thread, profile_id, url, wait_for, max_elements
+        )
+
+    def _inspect_in_thread(
+        self, profile_id: str, url: str, wait_for: str | None, max_elements: int
+    ) -> dict[str, Any]:
+        browser = self.pm.get_browser(profile_id)
+        return _inspect_page(browser, url, wait_for=wait_for, max_elements=max_elements)
 
     # ---------------------------- 系统 ----------------------------
     def get_system_status(self) -> dict[str, Any]:

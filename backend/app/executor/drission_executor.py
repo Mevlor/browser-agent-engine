@@ -22,6 +22,7 @@ from ..managers.profile_manager import ProfileManager
 from ..managers.workflow_registry import WorkflowRegistry
 from ..utils.errors import TaskCancelled, WorkflowExecutionError, WorkflowLoadError
 from ..utils.paths import ensure_dir, is_within
+from .failure_context import capture_failure
 
 WorkflowCallable = Callable[[Any, dict[str, Any], "TaskContext"], Any]
 
@@ -238,6 +239,20 @@ class DrissionExecutor:
         context.log(f"任务失败: {message} (url={url})", "ERROR")
         self._log.error(f"任务 {context.task_id} 执行失败: {message}")
 
+        # 采集失败现场：诊断 + （仅元素类错误）DOM，采集失败不能盖过原始异常
+        snapshot: dict[str, Any] = {}
+        try:
+            snapshot = capture_failure(
+                context, tab, exc, screenshot=screenshot, traceback_text=tb
+            )
+            diagnosis = snapshot.get("diagnosis") or {}
+            context.log(
+                f"失败诊断: {diagnosis.get('code', '-')}（{diagnosis.get('confidence', '-')}）",
+                "WARNING",
+            )
+        except Exception as capture_exc:
+            self._log.warning(f"任务 {context.task_id} 失败现场采集失败: {capture_exc}")
+
         return WorkflowExecutionError(
             message,
             error_type=type(exc).__name__,
@@ -250,6 +265,9 @@ class DrissionExecutor:
                 "workflow_id": context.workflow_id,
                 "url": url,
                 "screenshot": screenshot,
+                "diagnosis": snapshot.get("diagnosis"),
+                "context_file": snapshot.get("context_file"),
+                "dom_file": snapshot.get("dom_file"),
             },
         )
 
