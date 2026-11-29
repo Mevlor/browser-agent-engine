@@ -1,0 +1,21 @@
+{
+  "id": "utility/wait",
+  "name": "等待与健康检查",
+  "version": "1.0.0",
+  "category": "utility",
+  "description": "打开页面（可选）并等待指定秒数，等待期间响应取消。用于验证调度器的超时与取消行为。",
+  "entry": "workflow.py",
+  "function": "execute",
+  "params": {
+    "seconds": {
+      "type": "integer",
+      "required": true,
+      "description": "等待秒数，期间每 0.2 秒检查一次取消状态"
+    },
+    "url": {
+      "type": "string",
+      "required": false,
+      "description": "可选，先打开该页面再等待"
+    }
+  }
+}

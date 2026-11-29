@@ -1,0 +1,111 @@
+import axios, { AxiosError } from 'axios';
+
+import type {
+  AppSettings,
+  Artifact,
+  Metrics,
+  Profile,
+  SystemStatus,
+  Task,
+  TaskLog,
+  TaskResult,
+  TaskStatus,
+  UpdateSettingsResult,
+  WorkflowDetail,
+  WorkflowInfo,
+} from '../types';
+
+const http = axios.create({ baseURL: '/api', timeout: 30000 });
+
+// 配置了服务端访问令牌时（server.auth_token），从 localStorage 读取并附带
+http.interceptors.request.use((config) => {
+  const token = localStorage.getItem('ba_token');
+  if (token) {
+    config.headers.set('X-Auth-Token', token);
+  }
+  return config;
+});
+
+/** 从后端统一错误结构里提取可读信息 */
+export function extractError(error: unknown): string {
+  const axiosError = error as AxiosError<{ error?: { message?: string; fields?: { field: string; message: string }[] } }>;
+  const payload = axiosError?.response?.data?.error;
+  if (payload) {
+    const fields = (payload.fields ?? []).map((f) => `${f.field}: ${f.message}`).join('; ');
+    return fields ? `${payload.message}（${fields}）` : payload.message ?? '请求失败';
+  }
+  if (axiosError?.message) return axiosError.message;
+  return String(error);
+}
+
+export const api = {
+  // ---- system ----
+  systemStatus: async (): Promise<SystemStatus> => (await http.get('/system/status')).data,
+  metrics: async (days = 7): Promise<Metrics> => (await http.get('/system/metrics', { params: { days } })).data,
+  getSettings: async (): Promise<AppSettings> => (await http.get('/system/settings')).data.settings,
+  updateSettings: async (payload: Record<string, unknown>): Promise<UpdateSettingsResult> =>
+    (await http.put('/system/settings', payload)).data,
+
+  // ---- profiles ----
+  listProfiles: async (): Promise<Profile[]> => (await http.get('/profiles')).data.items,
+  createProfile: async (payload: {
+    id: string;
+    name?: string;
+    port: number;
+  }): Promise<Profile> => (await http.post('/profiles', payload)).data.profile,
+  updateProfile: async (
+    id: string,
+    payload: { name?: string; port?: number; enabled?: boolean },
+  ): Promise<Profile> => (await http.put(`/profiles/${id}`, payload)).data.profile,
+  startProfile: async (id: string): Promise<Profile> =>
+    (await http.post(`/profiles/${id}/start`)).data.profile,
+  stopProfile: async (id: string): Promise<Profile> =>
+    (await http.post(`/profiles/${id}/stop`)).data.profile,
+
+  // ---- workflows ----
+  listWorkflows: async (): Promise<WorkflowInfo[]> => (await http.get('/workflows')).data.items,
+  rescanWorkflows: async (): Promise<WorkflowInfo[]> =>
+    (await http.post('/workflows/rescan')).data.items,
+  getWorkflow: async (id: string): Promise<WorkflowDetail> =>
+    (await http.get(`/workflows/${id}`)).data.workflow,
+  enableWorkflow: async (id: string): Promise<WorkflowInfo> =>
+    (await http.post(`/workflows/${id}/enable`)).data.workflow,
+  disableWorkflow: async (id: string): Promise<WorkflowInfo> =>
+    (await http.post(`/workflows/${id}/disable`)).data.workflow,
+  importWorkflow: async (file: File): Promise<WorkflowInfo> => {
+    const form = new FormData();
+    form.append('file', file);
+    return (await http.post('/workflows/import', form)).data.workflow;
+  },
+
+  // ---- tasks ----
+  listTasks: async (params: {
+    profile?: string;
+    workflow?: string;
+    status?: TaskStatus | string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: Task[]; total: number }> => {
+    const data = (await http.get('/tasks', { params })).data;
+    return { items: data.items, total: data.total };
+  },
+  workflowExportUrl: (id: string, version?: string) =>
+    `/api/workflows/export?workflow_id=${encodeURIComponent(id)}${version ? `&version=${encodeURIComponent(version)}` : ''}`,
+  taskArchiveUrl: (id: string) => `/api/tasks/${id}/archive`,
+  getTask: async (id: string): Promise<Task> => (await http.get(`/tasks/${id}`)).data.task,
+  submitTask: async (payload: {
+    workflow: string;
+    profile: string;
+    params: Record<string, unknown>;
+    timeout?: number;
+  }): Promise<{ task_id: string; status: TaskStatus }> => (await http.post('/tasks', payload)).data,
+  cancelTask: async (id: string): Promise<Task> => (await http.post(`/tasks/${id}/cancel`)).data.task,
+  retryTask: async (id: string): Promise<Task> => (await http.post(`/tasks/${id}/retry`)).data.task,
+
+  // ---- results ----
+  taskResult: async (id: string): Promise<TaskResult> => (await http.get(`/tasks/${id}/result`)).data,
+  taskLogs: async (id: string): Promise<TaskLog[]> => (await http.get(`/tasks/${id}/logs`)).data.items,
+  taskFiles: async (id: string): Promise<Artifact[]> => (await http.get(`/tasks/${id}/files`)).data.items,
+  taskScreenshots: async (id: string): Promise<Artifact[]> =>
+    (await http.get(`/tasks/${id}/screenshots`)).data.items,
+};

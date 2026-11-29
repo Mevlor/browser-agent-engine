@@ -1,0 +1,28 @@
+{
+  "id": "ecommerce/sync_products",
+  "name": "商品同步",
+  "version": "1.0.0",
+  "category": "ecommerce",
+  "description": "读取商品列表页并生成同步清单。dry_run=true 时只读取不写入，便于先验证选择器。",
+  "entry": "workflow.py",
+  "function": "execute",
+  "params": {
+    "url": {
+      "type": "string",
+      "required": true,
+      "description": "商品列表页地址"
+    },
+    "item_selector": {
+      "type": "string",
+      "required": false,
+      "default": "li",
+      "description": "商品条目的 CSS 选择器"
+    },
+    "dry_run": {
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "true 仅生成清单；false 表示执行真实写入（示例中只记录日志）"
+    }
+  }
+}

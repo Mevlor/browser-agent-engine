@@ -1,0 +1,195 @@
+export type ProfileStatus = 'STOPPED' | 'STARTING' | 'RUNNING' | 'STOPPING' | 'ERROR';
+export type TaskStatus =
+  | 'PENDING'
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'CANCELLED'
+  | 'TIMEOUT';
+
+export interface Profile {
+  id: string;
+  name: string;
+  port: number;
+  user_data_path: string;
+  enabled: boolean;
+  status: ProfileStatus;
+  connected: boolean;
+  pid: number | null;
+  current_task_id: string | null;
+  last_error: string | null;
+  debug_url: string;
+}
+
+export interface ParamSpec {
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'array' | 'object';
+  required: boolean;
+  default: unknown;
+  description: string;
+  choices: unknown[] | null;
+}
+
+export interface WorkflowInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  category: string;
+  entry: string;
+  function: string;
+  path: string;
+  enabled: boolean;
+  params: Record<string, ParamSpec>;
+  timeout?: number | null;
+  valid: boolean;
+  error: string | null;
+}
+
+export interface WorkflowDetail extends WorkflowInfo {
+  readme: string | null;
+  validation: { id: string; version: string | null; valid: boolean; errors: string[] };
+}
+
+export interface Task {
+  id: string;
+  profile_id: string;
+  workflow_id: string;
+  workflow_version: string;
+  params: Record<string, unknown>;
+  status: TaskStatus;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  error_type: string | null;
+  attempts: number;
+  timeout_seconds: number | null;
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_seconds: number | null;
+}
+
+export interface TaskLog {
+  id: number;
+  task_id: string;
+  level: string;
+  message: string;
+  created_at: string;
+}
+
+export interface Artifact {
+  name: string;
+  size: number;
+  modified_at: string;
+  url: string;
+}
+
+export interface TaskResult {
+  task_id: string;
+  status: TaskStatus;
+  success: boolean;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  error_type: string | null;
+  duration_seconds: number | null;
+  screenshots: Artifact[];
+  files: Artifact[];
+}
+
+export interface SchedulerStatus {
+  running: { task_id: string; profile_id: string }[];
+  queued: Record<string, number>;
+  max_concurrent_profiles: number;
+  started: boolean;
+  orphaned_threads: number;
+  degraded: boolean;
+}
+
+export interface SystemStatus {
+  version: string;
+  started: boolean;
+  started_at: string | null;
+  uptime_seconds: number | null;
+  profiles: {
+    total: number;
+    running: number;
+    items: { id: string; name: string; port: number; status: ProfileStatus; pid: number | null }[];
+  };
+  workflows: { total: number; enabled: number; invalid: number };
+  tasks: Record<TaskStatus, number>;
+  scheduler: SchedulerStatus;
+  server: { host: string; port: number; source: 'cli' | 'config' };
+  cleanup: {
+    last_run: string | null;
+    trigger: string | null;
+    retention_days: number;
+    removed_artifact_dirs: number;
+    removed_logs: number;
+    next_run: string | null;
+    ok: boolean | null;
+  };
+  system: {
+    cpu_percent: number;
+    memory_percent: number;
+    memory_used_mb: number;
+    python: string;
+    platform: string;
+  };
+}
+
+export interface AppSettings {
+  server: { host: string; port: number; auth_token?: string; auth_token_set?: boolean };
+  runtime?: { host: string; port: number; source: 'cli' | 'config' };
+  scheduler: {
+    max_concurrent_profiles: number;
+    default_timeout: number;
+    retry_times: number;
+    auto_retry: boolean;
+  };
+  browser: {
+    executable_path: string;
+    headless: boolean;
+    keep_alive: boolean;
+    launch_timeout: number;
+    extra_args: string[];
+  };
+  storage: {
+    database: string;
+    logs: string;
+    downloads: string;
+    screenshots: string;
+    profiles: string;
+    workflows: string;
+    log_retention_days: number;
+    artifact_retention_days: number;
+  };
+}
+
+export interface UpdateSettingsResult {
+  settings: AppSettings;
+  applied: string[];
+  requires_restart: string[];
+}
+
+export interface WorkflowMetrics {
+  workflow_id: string;
+  exists: boolean;
+  total: number;
+  finished: number;
+  SUCCESS: number;
+  FAILED: number;
+  CANCELLED: number;
+  TIMEOUT: number;
+  success_rate: number | null;
+  p50_seconds: number | null;
+  p95_seconds: number | null;
+  avg_seconds: number | null;
+}
+
+export interface Metrics {
+  window_days: number;
+  generated_at: string;
+  total: number;
+  workflows: WorkflowMetrics[];
+  errors: { error_type: string; count: number }[];
+}

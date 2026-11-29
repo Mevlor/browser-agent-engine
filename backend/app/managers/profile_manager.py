@@ -1,0 +1,734 @@
+"""Profile Manager：浏览器身份与生命周期管理。
+
+职责边界：
+- 只负责 Profile 的增查、浏览器启动/连接/关闭、运行状态检测；
+- 不感知任何业务逻辑，不加载 Workflow；
+- 不预启动任何 Profile，只有调用 start_profile / get_browser 时才启动；
+- 同一 Profile 的所有浏览器操作固定在专属线程中串行执行，避免多线程同时操作同一浏览器。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import socket
+import threading
+import time
+import urllib.request
+from concurrent.futures import Future
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import psutil
+from DrissionPage import Chromium, ChromiumOptions
+
+try:  # DrissionPage 的启动等待时长是全局配置，按 settings 同步
+    from DrissionPage._functions.settings import Settings as _DrissionSettings
+except Exception:  # pragma: no cover - 版本变化时退回默认 30s
+    _DrissionSettings = None
+
+from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
+from loguru import logger
+from sqlalchemy import func, select
+
+from ..core.config import Settings
+from ..database.database import Database
+from ..database.models import ProfileRecord
+from ..models.profile import ProfileConfig, ProfileCreate, ProfileRuntimeStatus, ProfileStatus
+from ..utils.errors import (
+    BrowserAgentError,
+    BrowserNotRunning,
+    BrowserStartError,
+    PortAlreadyInUse,
+    ProfileAlreadyExists,
+    ProfileConflict,
+    ProfileDisabled,
+    ProfileInUse,
+    ProfileNotFound,
+    TaskLockTimeout,
+)
+from ..utils.paths import CONFIG_DIR, ensure_dir, find_chrome_executable, resolve_path
+
+BrowserFactory = Callable[[ChromiumOptions], Chromium]
+
+LOCK_FILE_NAME = ".engine.lock"
+#: 端口探测在部分机器上对「已关闭端口」不会立刻返回 RST，必须靠超时结束，
+#: 因此给状态查询加一个极短 TTL 缓存，避免一次请求内重复探测。
+STATUS_CACHE_TTL = 1.0
+
+
+# ---------------------------- 运行时辅助 ----------------------------
+def _port_in_use(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        return sock.connect_ex((host, port)) == 0
+
+
+def _debug_port_ready(port: int, timeout: float = 1.5) -> bool:
+    """调试端口是否返回合法的 Chrome DevTools 信息。"""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=timeout) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+            return resp.status == 200 and "webSocketDebuggerUrl" in body
+    except Exception:
+        return False
+
+
+def _launch_browser(options: ChromiumOptions) -> Chromium:
+    return Chromium(options)
+
+
+@dataclass
+class _ProfileSession:
+    profile: ProfileConfig
+    state: ProfileStatus = ProfileStatus.STOPPED
+    browser: Chromium | None = None
+    pid: int | None = None
+    lock_handle: FileLock | None = None
+    last_error: str | None = None
+    current_task_id: str | None = None
+    thread_id: int | None = None
+    task_lock: threading.Lock = field(default_factory=threading.Lock)
+    pool: "_ProfileWorker" = field(init=False)
+
+    def __post_init__(self) -> None:
+        # 每个 Profile 一个专属线程：浏览器对象只在该线程内创建和操作
+        self.pool = _ProfileWorker(self)
+
+    def _mark_thread(self) -> None:
+        self.thread_id = threading.get_ident()
+
+
+class _ProfileWorker:
+    """Profile 专属执行线程（守护线程 + 队列）。
+
+    故意不用 ThreadPoolExecutor：Workflow 卡死时，ThreadPoolExecutor 的线程会被
+    `concurrent.futures` 的 atexit 钩子 join，导致整个进程无法退出。守护线程不会阻塞退出，
+    卡住的线程可以在任务被放弃后随进程结束。
+    """
+
+    def __init__(self, session: _ProfileSession):
+        self._session = session
+        self._queue: queue.Queue = queue.Queue()
+        self._thread = threading.Thread(
+            target=self._run, name=f"profile-{session.profile.id}", daemon=True
+        )
+        self._thread.start()
+
+    def submit(self, func: Callable[..., Any], *args: Any) -> Future:
+        future: Future = Future()
+        self._queue.put((future, func, args))
+        return future
+
+    def is_alive(self) -> bool:
+        return self._thread.is_alive()
+
+    def _run(self) -> None:
+        self._session._mark_thread()
+        while True:
+            item = self._queue.get()
+            if item is None:
+                return
+            future, func, args = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                future.set_result(func(*args))
+            except BaseException as exc:  # 异常需要原样传回调用线程
+                future.set_exception(exc)
+
+    def shutdown(self, wait: bool = False, cancel_futures: bool = False) -> None:
+        if cancel_futures:
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is not None:
+                    item[0].cancel()
+        self._queue.put(None)
+        if wait:
+            self._thread.join(timeout=5)
+
+
+def _to_config(record: ProfileRecord) -> ProfileConfig:
+    return ProfileConfig(
+        id=record.id,
+        name=record.name,
+        port=record.port,
+        user_data_path=record.user_data_path,
+        enabled=record.enabled,
+        created_at=record.created_at,
+    )
+
+
+class ProfileManager:
+    def __init__(
+        self,
+        settings: Settings,
+        database: Database | None = None,
+        browser_factory: BrowserFactory | None = None,
+        seed_path: str | Path | None = None,
+    ):
+        self.settings = settings
+        self._log = logger.bind(module="profile_manager")
+        self.db = database or Database(settings.database_path)
+        self.db.init_schema()
+        if _DrissionSettings is not None:
+            _DrissionSettings.browser_connect_timeout = max(5, int(settings.browser.launch_timeout))
+        self._browser_factory: BrowserFactory = browser_factory or _launch_browser
+        self._sessions: dict[str, _ProfileSession] = {}
+        self._status_cache: dict[str, tuple[float, ProfileRuntimeStatus]] = {}
+        self._guard = threading.RLock()
+        self._seed_profiles(seed_path)
+
+    # ---------------------------- 查询 ----------------------------
+    def list_profiles(self) -> list[ProfileConfig]:
+        with self.db.session() as session:
+            records = session.scalars(select(ProfileRecord).order_by(ProfileRecord.id)).all()
+            return [_to_config(r) for r in records]
+
+    def get_profile(self, profile_id: str) -> ProfileConfig:
+        with self.db.session() as session:
+            record = session.get(ProfileRecord, profile_id)
+            if record is None:
+                raise ProfileNotFound(profile_id)
+            return _to_config(record)
+
+    def get_profile_status(self, profile_id: str) -> ProfileRuntimeStatus:
+        cached = self._status_cache.get(profile_id)
+        if cached is not None and (time.monotonic() - cached[0]) < STATUS_CACHE_TTL:
+            return cached[1]
+        status = self._read_profile_status(profile_id)
+        self._status_cache[profile_id] = (time.monotonic(), status)
+        return status
+
+    def _invalidate_status(self, profile_id: str) -> None:
+        self._status_cache.pop(profile_id, None)
+
+    def _read_profile_status(self, profile_id: str) -> ProfileRuntimeStatus:
+        profile = self.get_profile(profile_id)
+        session = self._sessions.get(profile_id)
+
+        if session is not None:
+            if session.state == ProfileStatus.RUNNING and not self._session_alive(session):
+                session.state = ProfileStatus.ERROR
+                session.last_error = session.last_error or "浏览器进程已退出"
+            return self._status_of(profile, session)
+
+        # 引擎未管理该 Profile，但可能存在历史浏览器进程（服务重启 / 手动启动）
+        if _port_in_use(profile.port):
+            proc = self._find_profile_process(profile)
+            if proc is not None and _debug_port_ready(profile.port):
+                return ProfileRuntimeStatus(
+                    profile_id=profile.id,
+                    name=profile.name,
+                    status=ProfileStatus.RUNNING,
+                    port=profile.port,
+                    user_data_path=profile.user_data_path,
+                    pid=proc.pid,
+                    connected=True,
+                    debug_url=f"http://127.0.0.1:{profile.port}",
+                )
+        return ProfileRuntimeStatus(
+            profile_id=profile.id,
+            name=profile.name,
+            status=ProfileStatus.STOPPED,
+            port=profile.port,
+            user_data_path=profile.user_data_path,
+            debug_url=f"http://127.0.0.1:{profile.port}",
+        )
+
+    # ---------------------------- 创建 ----------------------------
+    def create_profile(self, config: ProfileCreate | dict[str, Any]) -> ProfileConfig:
+        if isinstance(config, dict):
+            config = ProfileCreate(**config)
+
+        user_data_path = (
+            resolve_path(config.user_data_path)
+            if config.user_data_path
+            else self.settings.profiles_dir / config.id
+        )
+        ensure_dir(user_data_path)
+
+        with self.db.session() as session:
+            if session.get(ProfileRecord, config.id) is not None:
+                raise ProfileAlreadyExists(config.id)
+            same_port = session.scalar(select(ProfileRecord).where(ProfileRecord.port == config.port))
+            if same_port is not None:
+                raise BrowserAgentError(
+                    f"调试端口 {config.port} 已被 Profile {same_port.id} 使用，每个 Profile 必须使用独立端口"
+                )
+            record = ProfileRecord(
+                id=config.id,
+                name=config.name or config.id,
+                port=config.port,
+                user_data_path=str(user_data_path),
+                enabled=config.enabled,
+            )
+            session.add(record)
+            session.flush()
+            result = _to_config(record)
+
+        self._log.info(f"创建 Profile: {result.id} (port={result.port}, dir={result.user_data_path})")
+        return result
+
+    def update_profile(
+        self,
+        profile_id: str,
+        *,
+        name: str | None = None,
+        port: int | None = None,
+        enabled: bool | None = None,
+    ) -> ProfileConfig:
+        """修改名称 / 端口 / 启用状态。ID 不可修改，改端口前必须先关闭浏览器。"""
+        current = self.get_profile(profile_id)
+        if port is not None and not 1024 <= int(port) <= 65535:
+            raise BrowserAgentError("port 必须在 1024-65535 之间")
+
+        if port is not None and int(port) != current.port:
+            status = self.get_profile_status(profile_id)
+            if status.status.value in ("RUNNING", "STARTING", "STOPPING"):
+                raise ProfileConflict(f"请先关闭 {profile_id} 的浏览器再修改端口")
+
+        with self.db.session() as session:
+            record = session.get(ProfileRecord, profile_id)
+            if record is None:
+                raise ProfileNotFound(profile_id)
+            if port is not None and int(port) != record.port:
+                conflict = session.scalar(
+                    select(ProfileRecord).where(
+                        ProfileRecord.port == int(port), ProfileRecord.id != profile_id
+                    )
+                )
+                if conflict is not None:
+                    raise ProfileConflict(f"调试端口 {port} 已被 Profile {conflict.id} 使用")
+                record.port = int(port)
+            if name is not None:
+                record.name = name
+            if enabled is not None:
+                record.enabled = bool(enabled)
+            session.flush()
+            updated = _to_config(record)
+
+        self._invalidate_status(profile_id)
+        self._log.info(f"更新 Profile: {profile_id} (name={updated.name}, port={updated.port}, enabled={updated.enabled})")
+        return updated
+
+    # ---------------------------- 启动 / 关闭 ----------------------------
+    def start_profile(self, profile_id: str) -> ProfileRuntimeStatus:
+        profile = self.get_profile(profile_id)
+        if not profile.enabled:
+            raise ProfileDisabled(profile_id)
+
+        self._invalidate_status(profile_id)
+        session = self._get_or_create_session(profile)
+        # 启动动作在 Profile 专属线程执行，天然避免并发重复启动
+        return self._run_in_session_thread(session, self._start_in_thread, session, profile)
+
+    def _start_in_thread(self, session: _ProfileSession, profile: ProfileConfig) -> ProfileRuntimeStatus:
+        if session.state == ProfileStatus.RUNNING and self._session_alive(session):
+            return self._status_of(profile, session)
+
+        # 上一步残留的浏览器对象先关掉，避免句柄泄漏
+        if session.browser is not None:
+            self._close_browser_quietly(session)
+        session.last_error = None
+        session.state = ProfileStatus.STARTING
+
+        # 1) 同一 Profile 目录只允许一个引擎实例管理（引擎崩溃时锁由操作系统自动释放）
+        lock = FileLock(str(Path(profile.user_data_path) / LOCK_FILE_NAME))
+        try:
+            lock.acquire(timeout=0)
+        except FileLockTimeout as exc:
+            session.state = ProfileStatus.ERROR
+            session.last_error = "Profile 目录已被其他引擎实例锁定"
+            raise ProfileInUse(profile.id) from exc
+        session.lock_handle = lock
+
+        # 2) 端口有监听 → 先确认是不是本 Profile 的浏览器：是则接管，不是则拒绝启动
+        if _port_in_use(profile.port):
+            proc = self._find_profile_process(profile)
+            if proc is not None:
+                try:
+                    browser = Chromium(f"127.0.0.1:{profile.port}")
+                    _ = browser.states.is_alive  # 触发一次连接校验
+                    session.browser = browser
+                    session.pid = getattr(browser, "process_id", None) or proc.pid
+                    session.state = ProfileStatus.RUNNING
+                    self._log.info(f"接管已运行的浏览器: {profile.id} (pid={session.pid}, port={profile.port})")
+                    return self._status_of(profile, session)
+                except Exception as exc:
+                    self._log.warning(f"Profile {profile.id} 存在残留进程但无法接管: {exc}")
+
+            # 端口被其他程序占用 → 绝不盲目连接
+            self._release_lock(session)
+            session.state = ProfileStatus.ERROR
+            session.last_error = f"端口 {profile.port} 已被占用"
+            raise PortAlreadyInUse(profile.port)
+
+        # 3) 启动浏览器
+        try:
+            ensure_dir(profile.user_data_path)
+            options = self.build_options(profile)
+            browser = self._browser_factory(options)
+            session.browser = browser
+            session.pid = getattr(browser, "process_id", None)
+            session.state = ProfileStatus.RUNNING
+        except Exception as exc:
+            self._release_lock(session)
+            session.state = ProfileStatus.ERROR
+            session.last_error = str(exc)
+            self._log.error(f"Profile {profile.id} 启动失败: {exc}")
+            raise BrowserStartError(profile.id, profile.port, str(exc)) from exc
+
+        self._log.info(f"启动浏览器: {profile.id} (port={profile.port}, pid={session.pid})")
+        return self._status_of(profile, session)
+
+    def stop_profile(self, profile_id: str) -> ProfileRuntimeStatus:
+        profile = self.get_profile(profile_id)
+        self._invalidate_status(profile_id)
+
+        with self._guard:
+            session = self._sessions.get(profile_id)
+
+        if session is None:
+            self._stop_external_process(profile)
+            return self.get_profile_status(profile_id)
+
+        session.state = ProfileStatus.STOPPING
+        try:
+            self._run_in_session_thread(session, self._close_browser_in_thread, session)
+        finally:
+            self._finalize_session(session)
+
+        self._log.info(f"关闭浏览器: {profile_id}")
+        return self.get_profile_status(profile_id)
+
+    def _close_browser_in_thread(self, session: _ProfileSession) -> None:
+        browser = session.browser
+        if browser is None:
+            return
+        try:
+            browser.quit(timeout=10, force=False)
+        except Exception as exc:
+            self._log.warning(f"正常关闭失败，尝试强制关闭: {exc}")
+            try:
+                browser.quit(timeout=5, force=True)
+            except Exception as exc2:
+                self._log.error(f"强制关闭失败，终止进程: {exc2}")
+                if session.pid:
+                    _kill_process_tree(session.pid)
+
+    def _stop_external_process(self, profile: ProfileConfig) -> None:
+        proc = self._find_profile_process(profile)
+        if proc is None:
+            raise BrowserNotRunning(profile.id)
+        try:
+            browser = Chromium(f"127.0.0.1:{profile.port}")
+            browser.quit(timeout=10, force=False)
+        except Exception as exc:
+            self._log.warning(f"关闭外部浏览器失败，终止进程: {exc}")
+            _kill_process_tree(proc.pid)
+
+    def force_kill(self, profile_id: str) -> ProfileRuntimeStatus:
+        """强制终止该 Profile 的浏览器进程（任务超时/取消的兜底手段）。
+
+        不走 Profile 专属线程：此时该线程通常正卡在浏览器调用里，
+        直接结束进程树并释放锁，让阻塞调用尽快抛错退出，之后可重新启动。
+
+        优先按会话记录的 pid 击杀（毫秒级）；只有拿不到 pid 或 pid 已失效时才回退到
+        全进程扫描。全进程扫描在部分机器上需要数秒，期间可能有新任务启动，
+        延迟的击杀会误杀新浏览器。
+        """
+        profile = self.get_profile(profile_id)
+        self._invalidate_status(profile_id)
+        with self._guard:
+            session = self._sessions.get(profile_id)
+
+        expected_pid = session.pid if session is not None else None
+        had_session = session is not None
+
+        # 先摘会话并释放目录锁：后续击杀即使慢，也不会阻塞新任务启动
+        if session is not None:
+            session.browser = None
+            session.pid = None
+            session.state = ProfileStatus.ERROR
+            session.last_error = "浏览器被强制终止"
+            self._finalize_session(session)
+
+        killed: list[int] = []
+        if expected_pid and self._is_profile_browser(expected_pid, profile):
+            _kill_process_tree(expected_pid)
+            killed.append(expected_pid)
+        elif not had_session:
+            # 只有在没有会话时（外部残留进程）才做全量扫描，避免误杀新启动的浏览器
+            proc = self._find_profile_process(profile)
+            if proc is not None:
+                _kill_process_tree(proc.pid)
+                killed.append(proc.pid)
+
+        self._log.warning(f"强制终止 {profile_id}，结束进程: {killed}")
+        return self.get_profile_status(profile_id)
+
+    @staticmethod
+    def _is_profile_browser(pid: int, profile: ProfileConfig) -> bool:
+        """确认 pid 确实是本 Profile 的 Chrome，避免误杀复用了 pid 的其他进程。"""
+        try:
+            cmdline = psutil.Process(pid).cmdline()
+        except psutil.Error:
+            return False
+        target = os.path.normcase(os.path.abspath(profile.user_data_path))
+        for arg in cmdline:
+            if arg.startswith("--user-data-dir="):
+                path = os.path.normcase(os.path.abspath(arg.split("=", 1)[1].strip('"')))
+                return path == target
+        return False
+
+    # ---------------------------- 浏览器访问 ----------------------------
+    def get_browser(self, profile_id: str) -> Chromium:
+        """获取当前 Profile 的浏览器对象。
+
+        只能在 Profile 专属线程（run_in_profile_thread）内调用，
+        或在调用方自行保证串行访问的前提下使用。
+        """
+        session = self._sessions.get(profile_id)
+        if session is None or session.state != ProfileStatus.RUNNING or not self._session_alive(session):
+            self.start_profile(profile_id)
+            session = self._sessions.get(profile_id)
+        if session is None or session.browser is None:
+            raise BrowserNotRunning(profile_id)
+        return session.browser
+
+    def open_url(self, profile_id: str, url: str, new_tab: bool = True) -> dict[str, str]:
+        """在 Profile 专属线程里打开页面，返回 url / title。"""
+        self.start_profile(profile_id)
+
+        def _do() -> dict[str, str]:
+            browser = self.get_browser(profile_id)
+            if new_tab:
+                tab = browser.new_tab(url)
+            else:
+                tab = browser.latest_tab
+                tab.get(url)
+            return {"url": tab.url, "title": tab.title}
+
+        return self._run_in_session_thread(self._sessions[profile_id], _do)
+
+    def run_in_profile_thread(
+        self, profile_id: str, func: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any:
+        """把任意浏览器操作投递到 Profile 专属线程执行。"""
+        session = self._sessions.get(profile_id)
+        if session is None:
+            raise BrowserNotRunning(profile_id)
+        return self._run_in_session_thread(session, func, *args, **kwargs)
+
+    def execution_thread_id(self, profile_id: str) -> int | None:
+        """Profile 专属线程的 ident；Workflow 实际就在这个线程里跑。"""
+        session = self._sessions.get(profile_id)
+        return session.thread_id if session is not None else None
+
+    def execution_thread_alive(self, profile_id: str) -> bool:
+        session = self._sessions.get(profile_id)
+        return session is not None and session.pool.is_alive()
+
+    @contextmanager
+    def task_slot(
+        self, profile_id: str, timeout: float | None = None, task_id: str | None = None
+    ) -> Iterator[None]:
+        """Profile 级任务独占：同一 Profile 同时只允许一个任务执行。"""
+        session = self._sessions.get(profile_id)
+        if session is None:
+            raise BrowserNotRunning(profile_id)
+
+        acquired = session.task_lock.acquire(timeout=timeout) if timeout is not None else session.task_lock.acquire()
+        if not acquired:
+            raise TaskLockTimeout(profile_id, timeout or 0)
+        with self._guard:
+            session.current_task_id = task_id
+        try:
+            yield
+        finally:
+            with self._guard:
+                session.current_task_id = None
+            session.task_lock.release()
+
+    # ---------------------------- 配置构建 ----------------------------
+    def build_options(self, profile: ProfileConfig) -> ChromiumOptions:
+        options = ChromiumOptions()
+        options.set_browser_path(find_chrome_executable(self.settings.browser.executable_path))
+        options.set_local_port(profile.port)
+        options.set_user_data_path(str(profile.user_data_path))
+        options.set_argument("--no-first-run")
+        options.set_argument("--no-default-browser-check")
+        options.set_argument("--disable-blink-features=AutomationControlled")
+        for arg in self.settings.browser.extra_args:
+            options.set_argument(arg)
+        if self.settings.browser.headless:
+            options.headless(True)
+        return options
+
+    # ---------------------------- 收尾 ----------------------------
+    def shutdown(self, close_browsers: bool | None = None) -> None:
+        """引擎退出清理。
+
+        close_browsers=None 时遵循 browser.keep_alive：
+        - keep_alive=True：保留浏览器进程（保留登录态与页面），仅释放锁和连接；
+        - keep_alive=False：关闭所有由本引擎启动的浏览器。
+        """
+        close = (not self.settings.browser.keep_alive) if close_browsers is None else close_browsers
+        for session in list(self._sessions.values()):
+            profile_id = session.profile.id
+            if close:
+                try:
+                    self.stop_profile(profile_id)
+                except Exception as exc:
+                    self._log.warning(f"退出时关闭 {profile_id} 失败: {exc}")
+                    self._finalize_session(session)
+            else:
+                self._finalize_session(session, keep_browser=True)
+        self.db.dispose()
+
+    # ---------------------------- 内部实现 ----------------------------
+    def _run_in_session_thread(self, session: _ProfileSession, func: Callable[..., Any], *args: Any) -> Any:
+        # 已在专属线程内（例如 Workflow 里再调 get_browser）直接执行，避免单线程池自锁
+        if session.thread_id is not None and session.thread_id == threading.get_ident():
+            return func(*args)
+        future: Future = session.pool.submit(func, *args)
+        return future.result()
+
+    def _get_or_create_session(self, profile: ProfileConfig) -> _ProfileSession:
+        with self._guard:
+            session = self._sessions.get(profile.id)
+            if session is None:
+                session = _ProfileSession(profile=profile)
+                self._sessions[profile.id] = session
+            return session
+
+    def _status_of(self, profile: ProfileConfig, session: _ProfileSession) -> ProfileRuntimeStatus:
+        return ProfileRuntimeStatus(
+            profile_id=profile.id,
+            name=profile.name,
+            status=session.state,
+            port=profile.port,
+            user_data_path=profile.user_data_path,
+            pid=session.pid,
+            connected=session.state == ProfileStatus.RUNNING,
+            current_task_id=session.current_task_id,
+            last_error=session.last_error,
+            debug_url=f"http://127.0.0.1:{profile.port}",
+        )
+
+    def _session_alive(self, session: _ProfileSession) -> bool:
+        browser = session.browser
+        if browser is None:
+            return False
+        try:
+            if browser.states.is_alive:
+                return True
+        except Exception:
+            pass
+        # 连接对象失效时用调试端口做二次确认（例如 websocket 断开但进程仍在）
+        return _debug_port_ready(session.profile.port)
+
+    def _finalize_session(self, session: _ProfileSession, keep_browser: bool = False) -> None:
+        with self._guard:
+            if self._sessions.get(session.profile.id) is session:
+                del self._sessions[session.profile.id]
+        if not keep_browser:
+            session.browser = None
+            session.pid = None
+        self._release_lock(session)
+        try:
+            session.pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        session.state = ProfileStatus.STOPPED if not keep_browser else session.state
+
+    def _release_lock(self, session: _ProfileSession) -> None:
+        lock = session.lock_handle
+        session.lock_handle = None
+        if lock is not None:
+            try:
+                lock.release()
+            except Exception as exc:
+                self._log.warning(f"释放 Profile 锁失败: {exc}")
+
+    def _close_browser_quietly(self, session: _ProfileSession) -> None:
+        browser = session.browser
+        session.browser = None
+        session.pid = None
+        if browser is not None:
+            try:
+                browser.quit(timeout=5, force=True)
+            except Exception:
+                pass
+
+    def _find_profile_process(self, profile: ProfileConfig) -> psutil.Process | None:
+        """查找正在使用该 Profile 目录的 Chrome 主进程。"""
+        target = os.path.normcase(os.path.abspath(profile.user_data_path))
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            try:
+                info = proc.info
+                if (info.get("name") or "").lower() not in ("chrome.exe", "chrome"):
+                    continue
+                data_dir = None
+                for arg in info.get("cmdline") or []:
+                    if arg.startswith("--user-data-dir="):
+                        data_dir = arg.split("=", 1)[1].strip('"')
+                        break
+                if data_dir and os.path.normcase(os.path.abspath(data_dir)) == target:
+                    return proc
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+        return None
+
+    def _seed_profiles(self, seed_path: str | Path | None = None) -> None:
+        # 默认读取「配置文件同目录」的 profiles.json；自定义配置目录不会误用项目默认种子
+        if seed_path is not None:
+            path = Path(seed_path)
+        else:
+            base = self.settings.config_path.parent if self.settings.config_path else CONFIG_DIR
+            path = base / "profiles.json"
+        if not path.is_file():
+            return
+        with self.db.session() as session:
+            count = session.scalar(select(func.count()).select_from(ProfileRecord)) or 0
+        if count:
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            self._log.warning(f"读取 Profile 种子文件失败: {path} ({exc})")
+            return
+        if not isinstance(data, list):
+            self._log.warning(f"Profile 种子文件格式应为数组: {path}")
+            return
+        for item in data:
+            try:
+                self.create_profile(ProfileCreate(**item))
+            except Exception as exc:
+                self._log.warning(f"导入种子 Profile 失败: {item} ({exc})")
+
+
+def _kill_process_tree(pid: int) -> None:
+    try:
+        proc = psutil.Process(pid)
+        for child in proc.children(recursive=True):
+            try:
+                child.kill()
+            except psutil.Error:
+                pass
+        proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+    except Exception:
+        pass

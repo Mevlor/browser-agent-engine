@@ -1,0 +1,574 @@
+"""BrowserAgentEngine：所有入口的统一业务门面。
+
+REST API 与 MCP Server 都只调用这一个对象，禁止各自实现调度逻辑。
+一个进程内只应存在一个 Engine 实例（由 FastAPI lifespan 创建）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import threading
+import zipfile
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+import psutil
+from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
+from loguru import logger
+
+from ..database.database import Database
+from ..executor.drission_executor import DrissionExecutor
+from ..managers.profile_manager import ProfileManager
+from ..managers.task_manager import TaskManager
+from ..managers.workflow_package import export_workflow_zip, import_workflow_zip
+from ..managers.workflow_registry import WorkflowRegistry
+from ..models.profile import ProfileConfig, ProfileCreate, ProfileRuntimeStatus
+from ..models.task import TaskInfo, TaskStatus
+from ..models.workflow import WorkflowInfo
+from ..scheduler.task_scheduler import TaskScheduler
+from ..utils.cleanup import cleanup_artifacts
+from ..utils.errors import BrowserAgentError, EngineAlreadyRunning, TaskStateError
+from ..utils.paths import is_within
+from .config import Settings, load_settings, save_settings
+
+ENGINE_VERSION = "0.1.0"
+#: 产物与任务日志的定时清理间隔（小时）
+CLEANUP_INTERVAL_HOURS = 6
+
+
+class BrowserAgentEngine:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        browser_factory=None,
+        *,
+        auto_retry: bool | None = None,
+    ):
+        self.settings = settings or load_settings()
+        self._log = logger.bind(module="engine")
+        self._started = False
+        self._started_at: datetime | None = None
+        self._instance_lock: FileLock | None = None
+        self._cleanup_stop = threading.Event()
+        self._cleanup_thread: threading.Thread | None = None
+        self._cleanup_meta: dict[str, Any] = {
+            "last_run": None,
+            "trigger": None,
+            "retention_days": self.settings.storage.artifact_retention_days,
+            "removed_artifact_dirs": 0,
+            "removed_logs": 0,
+            "next_run": None,
+            "ok": None,
+        }
+
+        self.db = Database(self.settings.database_path)
+        self.db.init_schema()
+        self.pm = ProfileManager(self.settings, database=self.db, browser_factory=browser_factory)
+        self.registry = WorkflowRegistry(self.settings, database=self.db)
+        self.tm = TaskManager(self.db)
+        self.executor = DrissionExecutor(self.pm, self.settings, registry=self.registry)
+        self.scheduler = TaskScheduler(
+            self.settings,
+            self.tm,
+            self.executor,
+            self.registry,
+            self.pm,
+            auto_retry=auto_retry,
+        )
+
+    # ---------------------------- 生命周期 ----------------------------
+    def start(self) -> None:
+        if self._started:
+            return
+
+        # 同一数据库目录只允许一个引擎实例（Profile 目录锁之外的整机保护）
+        lock_path = self.settings.database_path.parent / ".engine.lock"
+        lock = FileLock(str(lock_path))
+        try:
+            lock.acquire(timeout=0)
+        except (FileLockTimeout, OSError) as exc:
+            # Windows 下锁文件被其他进程独占时抛 PermissionError(WinError 5)
+            raise EngineAlreadyRunning(str(lock_path)) from exc
+        self._instance_lock = lock
+
+        try:
+            recovered = self.scheduler.start()
+            self._started = True
+            self._started_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            try:
+                result = self._cleanup_once("startup")
+                if result["removed_artifact_dirs"] or result["removed_logs"]:
+                    self._log.info(
+                        f"清理过期产物: 目录 {result['removed_artifact_dirs']} 个，日志 {result['removed_logs']} 条"
+                    )
+            except Exception as exc:
+                self._log.warning(f"启动清理失败: {exc}")
+
+            self._cleanup_stop.clear()
+            self._cleanup_thread = threading.Thread(
+                target=self._cleanup_loop, name="artifact-cleanup", daemon=True
+            )
+            self._cleanup_thread.start()
+        except Exception:
+            # 启动失败必须释放实例锁，否则同机无法重新启动服务
+            try:
+                lock.release()
+            except Exception:
+                pass
+            self._instance_lock = None
+            self._started = False
+            raise
+
+        self._log.info(
+            f"Engine 启动完成（profiles={len(self.pm.list_profiles())}，"
+            f"workflows={len(self.registry.list_workflows())}，恢复中断任务 {recovered}）"
+        )
+
+    def shutdown(self) -> None:
+        if not self._started:
+            return
+        self._log.info("Engine 正在关闭")
+        self._cleanup_stop.set()
+        if self._cleanup_thread is not None:
+            self._cleanup_thread.join(timeout=3)
+            self._cleanup_thread = None
+        self.scheduler.stop(cancel_running=True, timeout=15)
+        self.pm.shutdown()
+        self.db.dispose()
+        if self._instance_lock is not None:
+            try:
+                self._instance_lock.release()
+            except Exception:
+                pass
+            self._instance_lock = None
+        self._started = False
+        self._log.info("Engine 已关闭")
+
+    def _cleanup_loop(self) -> None:
+        # 每 6 小时清理一次，服务长期运行时也能控制磁盘增长
+        while not self._cleanup_stop.wait(CLEANUP_INTERVAL_HOURS * 3600):
+            try:
+                self._cleanup_once("scheduled")
+            except Exception as exc:
+                self._log.warning(f"定时清理失败: {exc}")
+
+    def _cleanup_once(self, trigger: str) -> dict[str, Any]:
+        """执行一次清理并记录结果，便于在系统状态里看到「上次/下次清理」。"""
+        started = datetime.now(timezone.utc)
+        try:
+            result = cleanup_artifacts(self.settings, self.tm)
+        except Exception as exc:
+            self._cleanup_meta = {
+                **self._cleanup_meta,
+                "last_run": started.isoformat(timespec="seconds"),
+                "trigger": trigger,
+                "ok": False,
+                "error": str(exc),
+            }
+            raise
+
+        self._cleanup_meta = {
+            "last_run": started.isoformat(timespec="seconds"),
+            "trigger": trigger,
+            "retention_days": result["retention_days"],
+            "removed_artifact_dirs": result["removed_artifact_dirs"],
+            "removed_logs": result["removed_logs"],
+            "next_run": (
+                datetime.now(timezone.utc) + timedelta(hours=CLEANUP_INTERVAL_HOURS)
+            ).isoformat(timespec="seconds"),
+            "ok": True,
+        }
+        return result
+
+    @property
+    def started(self) -> bool:
+        return self._started
+
+    # ---------------------------- Profile ----------------------------
+    def list_profiles(self) -> list[dict[str, Any]]:
+        result = []
+        for config in self.pm.list_profiles():
+            status = self.pm.get_profile_status(config.id)
+            result.append(self._profile_dict(config, status))
+        return result
+
+    def get_profile(self, profile_id: str) -> dict[str, Any]:
+        config = self.pm.get_profile(profile_id)
+        return self._profile_dict(config, self.pm.get_profile_status(profile_id))
+
+    def create_profile(self, payload: ProfileCreate | dict[str, Any]) -> dict[str, Any]:
+        config = self.pm.create_profile(payload)
+        return self._profile_dict(config, self.pm.get_profile_status(config.id))
+
+    def update_profile(self, profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        config = self.pm.update_profile(
+            profile_id,
+            name=payload.get("name"),
+            port=payload.get("port"),
+            enabled=payload.get("enabled"),
+        )
+        return self._profile_dict(config, self.pm.get_profile_status(config.id))
+
+    def start_profile(self, profile_id: str) -> dict[str, Any]:
+        return self._profile_dict(self.pm.get_profile(profile_id), self.pm.start_profile(profile_id))
+
+    def stop_profile(self, profile_id: str) -> dict[str, Any]:
+        return self._profile_dict(self.pm.get_profile(profile_id), self.pm.stop_profile(profile_id))
+
+    def get_profile_status(self, profile_id: str) -> dict[str, Any]:
+        return self._profile_dict(self.pm.get_profile(profile_id), self.pm.get_profile_status(profile_id))
+
+    # ---------------------------- Workflow ----------------------------
+    def list_workflows(self, category: str | None = None) -> list[dict[str, Any]]:
+        return [self._workflow_dict(w) for w in self.registry.list_workflows(category=category)]
+
+    def get_workflow(self, workflow_id: str, version: str | None = None) -> dict[str, Any]:
+        info = self.registry.get_workflow(workflow_id, version)
+        data = self._workflow_dict(info)
+        data["readme"] = self.registry.read_readme(info.id, info.version)
+        data["validation"] = self.registry.validate_workflow(info.id, info.version).model_dump()
+        return data
+
+    def set_workflow_enabled(self, workflow_id: str, enabled: bool) -> dict[str, Any]:
+        return self._workflow_dict(self.registry.set_enabled(workflow_id, enabled))
+
+    def import_workflow(self, data: bytes, filename: str = "") -> dict[str, Any]:
+        target = import_workflow_zip(data, self.registry.root, filename=filename)
+        self.registry.scan_workflows()
+        info = self.registry.get_workflow(target.manifest.id, target.manifest.version)
+        self._log.info(f"导入 Workflow: {info.id}@{info.version} -> {info.path}")
+        return self._workflow_dict(info)
+
+    def rescan_workflows(self) -> list[dict[str, Any]]:
+        infos = self.registry.scan_workflows()
+        self._log.info(f"重新扫描 Workflow: {len(infos)} 个")
+        return [self._workflow_dict(info) for info in infos]
+
+    def export_workflow(self, workflow_id: str, version: str | None = None) -> tuple[str, bytes]:
+        info = self.registry.get_workflow(workflow_id, version)
+        filename = f"{info.id.replace('/', '_')}-{info.version}.zip"
+        return export_workflow_zip(Path(info.path), filename)
+
+    # ---------------------------- Task ----------------------------
+    def submit_task(
+        self,
+        profile_id: str,
+        workflow_id: str,
+        params: dict[str, Any] | None = None,
+        workflow_version: str | None = None,
+        timeout: int | None = None,
+    ) -> TaskInfo:
+        return self.scheduler.submit(
+            profile_id=profile_id,
+            workflow_id=workflow_id,
+            params=params or {},
+            workflow_version=workflow_version,
+            timeout=timeout,
+        )
+
+    def get_task(self, task_id: str) -> TaskInfo:
+        return self.tm.get_task(task_id)
+
+    def list_tasks(
+        self,
+        *,
+        profile_id: str | None = None,
+        workflow_id: str | None = None,
+        status: TaskStatus | str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[TaskInfo]:
+        return self.tm.list_tasks(
+            profile_id=profile_id, workflow_id=workflow_id, status=status, limit=limit, offset=offset
+        )
+
+    def count_tasks(
+        self,
+        *,
+        profile_id: str | None = None,
+        workflow_id: str | None = None,
+        status: TaskStatus | str | None = None,
+    ) -> int:
+        return self.tm.count_tasks(profile_id=profile_id, workflow_id=workflow_id, status=status)
+
+    def cancel_task(self, task_id: str) -> TaskInfo:
+        return self.scheduler.cancel(task_id)
+
+    def retry_task(self, task_id: str) -> TaskInfo:
+        return self.scheduler.retry(task_id)
+
+    def get_task_logs(self, task_id: str, limit: int = 500) -> list[dict[str, Any]]:
+        self.tm.get_task(task_id)  # 不存在时抛 TaskNotFound
+        return [entry.model_dump(mode="json") for entry in self.tm.get_logs(task_id, limit=limit)]
+
+    def get_task_result(self, task_id: str) -> dict[str, Any]:
+        task = self.tm.get_task(task_id)
+        return {
+            "task_id": task.id,
+            "status": task.status.value,
+            "success": task.status == TaskStatus.SUCCESS,
+            "result": task.result,
+            "error": task.error,
+            "error_type": task.error_type,
+            "duration_seconds": task.duration_seconds,
+            "screenshots": self.list_task_screenshots(task_id),
+            "files": self.list_task_files(task_id),
+        }
+
+    def build_task_archive(self, task_id: str) -> tuple[str, bytes]:
+        """把任务的下载文件与截图打包成 ZIP。"""
+        task = self.tm.get_task(task_id)
+        buffer = BytesIO()
+        added = 0
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            for base, prefix in (
+                (self.settings.downloads_dir, "files"),
+                (self.settings.screenshots_dir, "screenshots"),
+            ):
+                directory = Path(base) / task_id
+                if not directory.is_dir():
+                    continue
+                for path in sorted(directory.rglob("*")):
+                    if path.is_file():
+                        archive.write(path, f"{prefix}/{path.relative_to(directory).as_posix()}")
+                        added += 1
+            archive.writestr(
+                "task.json",
+                json.dumps(
+                    {
+                        "task_id": task.id,
+                        "workflow": task.workflow_id,
+                        "workflow_version": task.workflow_version,
+                        "profile": task.profile_id,
+                        "status": task.status.value,
+                        "params": task.params,
+                        "result": task.result,
+                        "error": task.error,
+                        "created_at": task.created_at.isoformat() if task.created_at else None,
+                        "finished_at": task.finished_at.isoformat() if task.finished_at else None,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            )
+        if added == 0:
+            raise BrowserAgentError("该任务没有可打包的产物")
+        return f"{task_id}.zip", buffer.getvalue()
+
+    def list_task_screenshots(self, task_id: str) -> list[dict[str, Any]]:
+        return self._list_artifacts(self.settings.screenshots_dir / task_id, f"/files/screenshots/{task_id}")
+
+    def list_task_files(self, task_id: str) -> list[dict[str, Any]]:
+        return self._list_artifacts(self.settings.downloads_dir / task_id, f"/files/downloads/{task_id}")
+
+    # ---------------------------- 系统 ----------------------------
+    def get_system_status(self) -> dict[str, Any]:
+        profiles = self.pm.list_profiles()
+        items: list[dict[str, Any]] = []
+        running_count = 0
+        for profile in profiles:
+            status = self.pm.get_profile_status(profile.id)
+            if status.status.value == "RUNNING":
+                running_count += 1
+            items.append(
+                {
+                    "id": profile.id,
+                    "name": profile.name,
+                    "port": profile.port,
+                    "status": status.status.value,
+                    "pid": status.pid,
+                }
+            )
+
+        workflows = self.registry.list_workflows()
+        memory = psutil.virtual_memory()
+        return {
+            "version": ENGINE_VERSION,
+            "started": self._started,
+            "server": self.runtime_server(),
+            "started_at": (
+                self._started_at.replace(tzinfo=timezone.utc).isoformat(timespec="seconds")
+                if self._started_at
+                else None
+            ),
+            "uptime_seconds": (
+                round((datetime.now(timezone.utc).replace(tzinfo=None) - self._started_at).total_seconds(), 1)
+                if self._started_at
+                else None
+            ),
+            "profiles": {
+                "total": len(profiles),
+                "running": running_count,
+                "items": items,
+            },
+            "workflows": {
+                "total": len(workflows),
+                "enabled": sum(1 for w in workflows if w.enabled),
+                "invalid": sum(1 for w in workflows if not w.valid),
+            },
+            "tasks": self.tm.count_by_status(),
+            "scheduler": self.scheduler.status(),
+            "cleanup": dict(self._cleanup_meta),
+            "system": {
+                "cpu_percent": psutil.cpu_percent(interval=None),
+                "memory_percent": memory.percent,
+                "memory_used_mb": round(memory.used / 1024 / 1024, 1),
+                "python": platform.python_version(),
+                "platform": platform.platform(),
+            },
+        }
+
+    def run_cleanup(self) -> dict[str, Any]:
+        result = self._cleanup_once("manual")
+        self._log.info(f"手动清理完成: {result}")
+        return result
+
+    def get_metrics(self, days: int = 7, top_errors: int = 5, workflow_limit: int = 20) -> dict[str, Any]:
+        data = self.tm.metrics(days=days, top_errors=top_errors, workflow_limit=workflow_limit)
+        # 历史任务保留，但标明对应 Workflow 是否还存在（已删除的目录）
+        known = {info.id for info in self.registry.list_workflows(include_invalid=True)}
+        for item in data["workflows"]:
+            item["exists"] = item["workflow_id"] in known
+        return data
+
+    def runtime_server(self) -> dict[str, Any]:
+        """实际监听地址。命令行 --host/--port 会覆盖配置文件，这里以运行时为准。"""
+        host = os.environ.get("BA_RUNTIME_HOST") or self.settings.server.host
+        raw_port = os.environ.get("BA_RUNTIME_PORT", "")
+        port = int(raw_port) if raw_port.isdigit() else self.settings.server.port
+        return {"host": host, "port": port, "source": "cli" if raw_port else "config"}
+
+    def get_settings(self) -> dict[str, Any]:
+        data = self.settings.to_json(mask_secrets=True)
+        data["runtime"] = self.runtime_server()
+        return data
+
+    def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """运行时更新配置。部分字段需要重启或空闲状态才生效。"""
+        applied: list[str] = []
+        requires_restart: list[str] = []
+        requires_idle: list[str] = []
+
+        # 先整体校验，避免中途报错留下「内存已改、文件未存」的半套配置
+        numeric_rules = {
+            "max_concurrent_profiles": (1, "max_concurrent_profiles 必须 >= 1"),
+            "default_timeout": (1, "default_timeout 必须 > 0"),
+            "retry_times": (0, "retry_times 不能为负"),
+            "artifact_retention_days": (1, "artifact_retention_days 必须 >= 1"),
+        }
+        for field, (minimum, message) in numeric_rules.items():
+            value = payload.get(field)
+            if value is None:
+                continue
+            if field == "default_timeout" and int(value) <= 0:
+                raise ValueError(message)
+            if field != "default_timeout" and int(value) < minimum:
+                raise ValueError(message)
+
+        if payload.get("max_concurrent_profiles") is not None:
+            if not self.scheduler.set_max_concurrency(int(payload["max_concurrent_profiles"])):
+                raise TaskStateError("-", "存在运行中或排队任务，请等待空闲后再调整并发上限")
+            applied.append("scheduler.max_concurrent_profiles")
+
+        if payload.get("default_timeout") is not None:
+            self.scheduler.set_default_timeout(int(payload["default_timeout"]))
+            applied.append("scheduler.default_timeout")
+
+        if payload.get("retry_times") is not None:
+            self.settings.scheduler.retry_times = int(payload["retry_times"])
+            self.scheduler.set_retry_times(int(payload["retry_times"]))
+            applied.append("scheduler.retry_times")
+
+        if payload.get("auto_retry") is not None:
+            self.settings.scheduler.auto_retry = bool(payload["auto_retry"])
+            self.scheduler.set_auto_retry(self.settings.scheduler.auto_retry)
+            applied.append("scheduler.auto_retry")
+
+        if payload.get("artifact_retention_days") is not None:
+            self.settings.storage.artifact_retention_days = int(payload["artifact_retention_days"])
+            applied.append("storage.artifact_retention_days")
+
+        if "keep_alive" in payload and payload["keep_alive"] is not None:
+            self.settings.browser.keep_alive = bool(payload["keep_alive"])
+            applied.append("browser.keep_alive")
+
+        if "headless" in payload and payload["headless"] is not None:
+            self.settings.browser.headless = bool(payload["headless"])
+            applied.append("browser.headless（下次启动浏览器生效）")
+
+        for field_name in ("downloads", "screenshots"):
+            if payload.get(field_name):
+                setattr(self.settings.storage, field_name, str(payload[field_name]))
+                applied.append(f"storage.{field_name}")
+
+        if payload.get("log_retention_days") is not None:
+            self.settings.storage.log_retention_days = int(payload["log_retention_days"])
+            requires_restart.append("storage.log_retention_days（日志按启动时配置滚动）")
+
+        if payload.get("server_port") is not None or payload.get("server_host"):
+            requires_restart.append("server.host / server.port（需重启服务）")
+
+        token = payload.get("auth_token")
+        if token is not None and token != "***":
+            self.settings.server.auth_token = str(token).strip()
+            applied.append("server.auth_token")
+            requires_restart.append("server.auth_token（重启后生效）")
+
+        if applied:
+            save_settings(self.settings)
+        self._log.info(f"配置更新: applied={applied}")
+        return {
+            "settings": self.get_settings(),
+            "applied": applied,
+            "requires_restart": requires_restart,
+            "requires_idle": requires_idle,
+        }
+
+    # ---------------------------- 内部 ----------------------------
+    def _profile_dict(self, config: ProfileConfig, status: ProfileRuntimeStatus) -> dict[str, Any]:
+        return {
+            "id": config.id,
+            "name": config.name,
+            "port": config.port,
+            "user_data_path": config.user_data_path,
+            "enabled": config.enabled,
+            "status": status.status.value,
+            "connected": status.connected,
+            "pid": status.pid,
+            "current_task_id": status.current_task_id,
+            "last_error": status.last_error,
+            "debug_url": status.debug_url,
+        }
+
+    def _workflow_dict(self, info: WorkflowInfo) -> dict[str, Any]:
+        data = info.model_dump(mode="json")
+        data["params"] = {name: spec.model_dump(mode="json") for name, spec in info.params.items()}
+        return data
+
+    def _list_artifacts(self, directory: Path, url_prefix: str) -> list[dict[str, Any]]:
+        directory = Path(directory)
+        if not directory.is_dir():
+            return []
+        result = []
+        for path in sorted(directory.rglob("*")):
+            if not path.is_file():
+                continue
+            if not is_within(path, directory):
+                continue
+            stat = path.stat()
+            relative = path.relative_to(directory).as_posix()
+            result.append(
+                {
+                    "name": relative,
+                    "size": stat.st_size,
+                    "modified_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                    "url": f"{url_prefix}/{relative}",
+                }
+            )
+        return result

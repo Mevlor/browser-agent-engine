@@ -1,0 +1,253 @@
+import { ReloadOutlined } from '@ant-design/icons';
+import {
+  Alert,
+  App as AntdApp,
+  Button,
+  Descriptions,
+  Drawer,
+  Empty,
+  Image,
+  Space,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+} from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { useEffect, useState } from 'react';
+
+import { api, extractError } from '../api/client';
+import { isTerminal, LevelTag, TaskStatusTag } from './StatusTag';
+import { usePolling } from '../hooks/usePolling';
+import type { Artifact, Task, TaskLog, TaskResult } from '../types';
+import { formatDuration, formatSize, formatTime } from '../utils/format';
+
+const LOG_COLUMNS: ColumnsType<TaskLog> = [
+  {
+    title: '时间',
+    dataIndex: 'created_at',
+    width: 110,
+    render: (value: string) => formatTime(value),
+  },
+  { title: '级别', dataIndex: 'level', width: 90, render: (level: string) => <LevelTag level={level} /> },
+  { title: '内容', dataIndex: 'message', render: (text: string) => <pre>{text}</pre> },
+];
+
+const FILE_COLUMNS: ColumnsType<Artifact> = [
+  {
+    title: '文件',
+    dataIndex: 'name',
+    render: (name: string, record) => (
+      <a href={record.url} target="_blank" rel="noreferrer">
+        {name}
+      </a>
+    ),
+  },
+  { title: '大小', dataIndex: 'size', width: 100, render: (size: number) => formatSize(size) },
+  { title: '修改时间', dataIndex: 'modified_at', width: 150 },
+];
+
+interface Props {
+  taskId: string | null;
+  open: boolean;
+  onClose: () => void;
+  onChanged?: () => void;
+}
+
+export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: Props) {
+  const { message } = AntdApp.useApp();
+  const [task, setTask] = useState<Task | null>(null);
+  const [logs, setLogs] = useState<TaskLog[]>([]);
+  const [result, setResult] = useState<TaskResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    if (!taskId) return;
+    try {
+      const current = await api.getTask(taskId);
+      setTask(current);
+      const currentLogs = await api.taskLogs(taskId);
+      setLogs(currentLogs);
+      if (isTerminal(current.status)) {
+        setResult(await api.taskResult(taskId));
+      }
+      setError(null);
+    } catch (exc) {
+      setError(extractError(exc));
+    }
+  };
+
+  useEffect(() => {
+    if (open && taskId) {
+      setTask(null);
+      setLogs([]);
+      setResult(null);
+      load();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, taskId]);
+
+  usePolling(load, 2000, open && !!taskId && (!task || !isTerminal(task.status)));
+
+  const act = async (action: 'cancel' | 'retry') => {
+    if (!taskId) return;
+    try {
+      const updated = action === 'cancel' ? await api.cancelTask(taskId) : await api.retryTask(taskId);
+      message.success(`${action === 'cancel' ? '已请求取消' : '已重新入队'}：${updated.status}`);
+      onChanged?.();
+      await load();
+    } catch (exc) {
+      message.error(extractError(exc));
+    }
+  };
+
+  return (
+    <Drawer
+      title={taskId ? `任务 ${taskId}` : '任务详情'}
+      width={760}
+      open={open}
+      onClose={onClose}
+      extra={
+        <Space>
+          <Button size="small" icon={<ReloadOutlined />} onClick={load}>
+            刷新
+          </Button>
+          {task && !isTerminal(task.status) && (
+            <Button size="small" danger onClick={() => act('cancel')}>
+              取消
+            </Button>
+          )}
+          {task && isTerminal(task.status) && (
+            <Button size="small" onClick={() => act('retry')}>
+              重试
+            </Button>
+          )}
+        </Space>
+      }
+    >
+      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
+      {!task ? (
+        <Empty description="加载中" />
+      ) : (
+        <Tabs
+          items={[
+            {
+              key: 'overview',
+              label: '概览',
+              children: (
+                <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                  <Descriptions size="small" column={2} bordered>
+                    <Descriptions.Item label="状态">
+                      <TaskStatusTag status={task.status} />
+                    </Descriptions.Item>
+                    <Descriptions.Item label="耗时">{formatDuration(task.duration_seconds)}</Descriptions.Item>
+                    <Descriptions.Item label="Workflow">
+                      {task.workflow_id}@{task.workflow_version}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="Profile">{task.profile_id}</Descriptions.Item>
+                    <Descriptions.Item label="执行次数">{task.attempts}</Descriptions.Item>
+                    <Descriptions.Item label="超时设置">
+                      {task.timeout_seconds ? `${task.timeout_seconds}s` : '-'}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="创建">{formatTime(task.created_at)}</Descriptions.Item>
+                    <Descriptions.Item label="开始">{formatTime(task.started_at)}</Descriptions.Item>
+                    <Descriptions.Item label="结束">{formatTime(task.finished_at)}</Descriptions.Item>
+                    <Descriptions.Item label="错误类型">{task.error_type ?? '-'}</Descriptions.Item>
+                  </Descriptions>
+
+                  <div>
+                    <Typography.Text type="secondary">任务参数</Typography.Text>
+                    <pre style={{ background: '#fafafa', padding: 8, marginTop: 4 }}>
+                      {JSON.stringify(task.params, null, 2)}
+                    </pre>
+                  </div>
+
+                  {task.error && (
+                    <Alert
+                      type={task.status === 'TIMEOUT' ? 'warning' : 'error'}
+                      showIcon
+                      message="失败信息"
+                      description={<pre style={{ maxHeight: 240, overflow: 'auto' }}>{task.error}</pre>}
+                    />
+                  )}
+                </Space>
+              ),
+            },
+            {
+              key: 'logs',
+              label: `日志 (${logs.length})`,
+              children: (
+                <Table
+                  rowKey="id"
+                  size="small"
+                  columns={LOG_COLUMNS}
+                  dataSource={logs}
+                  pagination={false}
+                  scroll={{ y: 420 }}
+                  locale={{ emptyText: '暂无日志' }}
+                />
+              ),
+            },
+            {
+              key: 'result',
+              label: '结果与产物',
+              children: result ? (
+                <Space direction="vertical" size={16} style={{ width: '100%' }}>
+                  {result.result && (
+                    <div>
+                      <Typography.Text type="secondary">返回数据</Typography.Text>
+                      <pre style={{ background: '#fafafa', padding: 8, marginTop: 4, maxHeight: 240, overflow: 'auto' }}>
+                        {JSON.stringify(result.result, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+
+                  <div>
+                    <Space style={{ marginBottom: 8 }} align="center">
+                      <Typography.Title level={5} style={{ margin: 0 }}>
+                        下载文件
+                      </Typography.Title>
+                      <Button size="small" onClick={() => window.open(api.taskArchiveUrl(task.id), '_blank')}>
+                        打包下载
+                      </Button>
+                    </Space>
+                    <Table
+                      rowKey="name"
+                      size="small"
+                      columns={FILE_COLUMNS}
+                      dataSource={result.files}
+                      pagination={false}
+                      locale={{ emptyText: '无下载文件' }}
+                    />
+                  </div>
+
+                  <div>
+                    <Typography.Title level={5} style={{ marginTop: 0 }}>
+                      执行截图
+                    </Typography.Title>
+                    {result.screenshots.length === 0 ? (
+                      <Typography.Text type="secondary">无截图</Typography.Text>
+                    ) : (
+                      <Image.PreviewGroup>
+                        <Space wrap>
+                          {result.screenshots.map((item) => (
+                            <Space key={item.name} direction="vertical" size={2}>
+                              <Image width={140} src={item.url} />
+                              <Tag style={{ fontSize: 11 }}>{item.name}</Tag>
+                            </Space>
+                          ))}
+                        </Space>
+                      </Image.PreviewGroup>
+                    )}
+                  </div>
+                </Space>
+              ) : (
+                <Empty description="任务尚未结束" />
+              ),
+            },
+          ]}
+        />
+      )}
+    </Drawer>
+  );
+}

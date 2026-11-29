@@ -1,0 +1,31 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 运行时数据
+profiles/
+data/
+logs/
+downloads/
+screenshots/
+
+# 本地环境
+.env
+*.local.json
+.ruff_cache/
+
+# 前端构建缓存
+*.tsbuildinfo
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# tsc -b 生成的配置编译产物
+frontend/vite.config.js
+frontend/vite.config.d.ts

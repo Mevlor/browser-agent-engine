@@ -1,0 +1,38 @@
+{
+  "id": "ecommerce/export_orders",
+  "name": "订单导出",
+  "version": "1.0.0",
+  "category": "ecommerce",
+  "description": "打开订单列表页，把表格内容按日期范围导出为 CSV。示例 Workflow，选择器需按实际站点调整。",
+  "entry": "workflow.py",
+  "function": "execute",
+  "params": {
+    "url": {
+      "type": "string",
+      "required": true,
+      "description": "订单列表页地址"
+    },
+    "start_date": {
+      "type": "string",
+      "required": true,
+      "description": "开始日期，格式 YYYY-MM-DD"
+    },
+    "end_date": {
+      "type": "string",
+      "required": true,
+      "description": "结束日期，格式 YYYY-MM-DD"
+    },
+    "table_selector": {
+      "type": "string",
+      "required": false,
+      "default": "table",
+      "description": "订单表格的 CSS 选择器"
+    },
+    "max_rows": {
+      "type": "integer",
+      "required": false,
+      "default": 1000,
+      "description": "最多导出行数"
+    }
+  }
+}

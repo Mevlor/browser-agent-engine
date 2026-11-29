@@ -1,0 +1,207 @@
+import {
+  App as AntdApp,
+  Alert,
+  Button,
+  Card,
+  Col,
+  Form,
+  Input,
+  InputNumber,
+  Row,
+  Space,
+  Switch,
+  Typography,
+} from 'antd';
+import { useEffect, useState } from 'react';
+
+import { api, extractError } from '../../api/client';
+import type { AppSettings, UpdateSettingsResult } from '../../types';
+
+export default function Settings() {
+  const { message } = AntdApp.useApp();
+  const [form] = Form.useForm();
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [lastResult, setLastResult] = useState<UpdateSettingsResult | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const current = await api.getSettings();
+      setSettings(current);
+      form.setFieldsValue({
+        max_concurrent_profiles: current.scheduler.max_concurrent_profiles,
+        default_timeout: current.scheduler.default_timeout,
+        retry_times: current.scheduler.retry_times,
+        auto_retry: current.scheduler.auto_retry,
+        artifact_retention_days: current.storage.artifact_retention_days,
+        keep_alive: current.browser.keep_alive,
+        headless: current.browser.headless,
+        downloads: current.storage.downloads,
+        screenshots: current.storage.screenshots,
+        log_retention_days: current.storage.log_retention_days,
+      });
+    } catch (exc) {
+      message.error(extractError(exc));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const save = async () => {
+    const values = await form.validateFields();
+    setSaving(true);
+    try {
+      const result = await api.updateSettings(values);
+      setLastResult(result);
+      setSettings(result.settings);
+      message.success(`已更新 ${result.applied.length} 项配置`);
+    } catch (exc) {
+      message.error(extractError(exc));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%', maxWidth: 980 }}>
+      {lastResult && (
+        <Alert
+          type="success"
+          showIcon
+          message={`已生效：${lastResult.applied.join('、') || '无'}`}
+          description={
+            lastResult.requires_restart.length > 0
+              ? `需要重启生效：${lastResult.requires_restart.join('、')}`
+              : undefined
+          }
+          closable
+          onClose={() => setLastResult(null)}
+        />
+      )}
+
+      <Card
+        size="small"
+        bordered={false}
+        title="调度与浏览器"
+        loading={loading}
+        extra={
+          <Space>
+            <Button size="small" onClick={load}>
+              重置
+            </Button>
+            <Button size="small" type="primary" loading={saving} onClick={save}>
+              保存
+            </Button>
+          </Space>
+        }
+      >
+        <Form form={form} layout="vertical">
+          {settings?.runtime && (
+            <Alert
+              type={settings.runtime.source === 'cli' ? 'warning' : 'info'}
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={`当前实际监听 ${settings.runtime.host}:${settings.runtime.port}`}
+              description={
+                settings.runtime.source === 'cli'
+                  ? `配置文件里是 ${settings.server.host}:${settings.server.port}，本次由命令行参数覆盖；改地址需重启服务。`
+                  : '与配置文件一致；修改监听地址需要重启服务。'
+              }
+            />
+          )}
+          <Row gutter={24}>
+            <Col span={8}>
+              <Form.Item
+                name="max_concurrent_profiles"
+                label="最大并发 Profile 数"
+                tooltip="同时运行的 Profile 数量上限，不是任务总数；存在运行中任务时无法修改"
+                rules={[{ required: true }]}
+              >
+                <InputNumber min={1} max={32} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="default_timeout" label="任务默认超时（秒）" rules={[{ required: true }]}>
+                <InputNumber min={1} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="retry_times" label="重试次数上限" tooltip="自动重试默认关闭，此处为上限">
+                <InputNumber min={0} max={10} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                name="auto_retry"
+                label="失败自动重试"
+                valuePropName="checked"
+                tooltip="默认关闭：有副作用的 Workflow（下单、同步）重跑可能产生重复数据"
+              >
+                <Switch />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="artifact_retention_days" label="产物保留天数" tooltip="下载文件、截图与任务日志，默认 30 天">
+                <InputNumber min={1} max={365} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                name="keep_alive"
+                label="浏览器保活"
+                valuePropName="checked"
+                tooltip="开启后任务结束与引擎退出时保留浏览器进程"
+              >
+                <Switch />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                name="headless"
+                label="无头模式"
+                valuePropName="checked"
+                tooltip="下次启动浏览器时生效"
+              >
+                <Switch />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="log_retention_days" label="日志保留天数" tooltip="重启服务后生效">
+                <InputNumber min={1} max={365} style={{ width: '100%' }} />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="downloads" label="下载目录">
+                <Input placeholder="./downloads" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="screenshots" label="截图目录">
+                <Input placeholder="./screenshots" />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Form>
+      </Card>
+
+      <Card size="small" bordered={false} title="服务信息">
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+          服务端口：{settings?.server.host}:{settings?.server.port}（修改需重启服务）
+        </Typography.Paragraph>
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
+          数据库：{settings?.storage.database}
+        </Typography.Paragraph>
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          Workflow 目录：{settings?.storage.workflows}
+        </Typography.Paragraph>
+      </Card>
+    </Space>
+  );
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "account_a",
+    "name": "电商账号 A",
+    "port": 9222,
+    "user_data_path": "./profiles/account_a",
+    "enabled": true
+  },
+  {
+    "id": "account_b",
+    "name": "电商账号 B",
+    "port": 9223,
+    "user_data_path": "./profiles/account_b",
+    "enabled": true
+  },
+  {
+    "id": "account_c",
+    "name": "电商账号 C",
+    "port": 9224,
+    "user_data_path": "./profiles/account_c",
+    "enabled": true
+  }
+]

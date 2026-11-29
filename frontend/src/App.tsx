@@ -1,0 +1,25 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+
+import AppLayout from './layouts/AppLayout';
+import Dashboard from './pages/Dashboard';
+import Logs from './pages/Logs';
+import Profiles from './pages/Profiles';
+import Settings from './pages/Settings';
+import Tasks from './pages/Tasks';
+import Workflows from './pages/Workflows';
+
+export default function App() {
+  return (
+    <Routes>
+      <Route element={<AppLayout />}>
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/profiles" element={<Profiles />} />
+        <Route path="/workflows" element={<Workflows />} />
+        <Route path="/tasks" element={<Tasks />} />
+        <Route path="/logs" element={<Logs />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
+  );
+}

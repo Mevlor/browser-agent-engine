@@ -1,0 +1,31 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8000,
+    "auth_token": "",
+    "allow_remote": false
+  },
+  "scheduler": {
+    "max_concurrent_profiles": 3,
+    "default_timeout": 300,
+    "retry_times": 1,
+    "auto_retry": false
+  },
+  "browser": {
+    "executable_path": "",
+    "headless": false,
+    "keep_alive": true,
+    "launch_timeout": 30,
+    "extra_args": []
+  },
+  "storage": {
+    "database": "./data/browser_agent.db",
+    "logs": "./logs",
+    "downloads": "./downloads",
+    "screenshots": "./screenshots",
+    "profiles": "./profiles",
+    "workflows": "./workflows",
+    "log_retention_days": 14,
+    "artifact_retention_days": 30
+  }
+}
