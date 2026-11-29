@@ -3,6 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 
 from ...core.engine import BrowserAgentEngine
+from ...managers.workflow_package import MAX_ARCHIVE_BYTES
+from ...utils.errors import WorkflowImportError
 from ..dependencies import get_engine
 
 router = APIRouter(prefix="/api/workflows", tags=["workflow"])
@@ -20,7 +22,13 @@ def list_workflows(
 async def import_workflow(
     file: UploadFile = File(...), engine: BrowserAgentEngine = Depends(get_engine)
 ) -> dict:
-    data = await file.read()
+    # 只读取上限 + 1 字节，避免先把任意大小的上传文件全部载入内存再检查。
+    data = await file.read(MAX_ARCHIVE_BYTES + 1)
+    await file.close()
+    if len(data) > MAX_ARCHIVE_BYTES:
+        raise WorkflowImportError(
+            f"压缩包超过 {MAX_ARCHIVE_BYTES // 1024 // 1024}MB 限制: {file.filename or 'workflow.zip'}"
+        )
     workflow = engine.import_workflow(data, file.filename or "")
     return {"success": True, "workflow": workflow}
 
