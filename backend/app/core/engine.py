@@ -461,15 +461,21 @@ class BrowserAgentEngine:
             "default_timeout": (1, "default_timeout 必须 > 0"),
             "retry_times": (0, "retry_times 不能为负"),
             "artifact_retention_days": (1, "artifact_retention_days 必须 >= 1"),
+            "log_retention_days": (1, "log_retention_days 必须 >= 1"),
         }
         for field, (minimum, message) in numeric_rules.items():
             value = payload.get(field)
             if value is None:
                 continue
-            if field == "default_timeout" and int(value) <= 0:
+            if int(value) < minimum:
                 raise ValueError(message)
-            if field != "default_timeout" and int(value) < minimum:
-                raise ValueError(message)
+
+        server_port = payload.get("server_port")
+        if server_port is not None and not 1 <= int(server_port) <= 65535:
+            raise ValueError("server_port 必须在 1-65535 之间")
+        server_host = payload.get("server_host")
+        if server_host is not None and not str(server_host).strip():
+            raise ValueError("server_host 不能为空")
 
         if payload.get("max_concurrent_profiles") is not None:
             if not self.scheduler.set_max_concurrency(int(payload["max_concurrent_profiles"])):
@@ -506,13 +512,21 @@ class BrowserAgentEngine:
             if payload.get(field_name):
                 setattr(self.settings.storage, field_name, str(payload[field_name]))
                 applied.append(f"storage.{field_name}")
+                requires_restart.append(f"storage.{field_name}（静态文件目录需重启后重新挂载）")
 
         if payload.get("log_retention_days") is not None:
             self.settings.storage.log_retention_days = int(payload["log_retention_days"])
+            applied.append("storage.log_retention_days")
             requires_restart.append("storage.log_retention_days（日志按启动时配置滚动）")
 
-        if payload.get("server_port") is not None or payload.get("server_host"):
-            requires_restart.append("server.host / server.port（需重启服务）")
+        if server_host is not None:
+            self.settings.server.host = str(server_host).strip()
+            applied.append("server.host")
+            requires_restart.append("server.host（需重启服务）")
+        if server_port is not None:
+            self.settings.server.port = int(server_port)
+            applied.append("server.port")
+            requires_restart.append("server.port（需重启服务）")
 
         token = payload.get("auth_token")
         if token is not None and token != "***":
