@@ -296,13 +296,17 @@ def test_lib_module_change_reloads_dependent_workflows(tmp_settings, pm) -> None
     assert executor.execute("account_a", "demo/lib_hot", {})["v"] == "v2"
 
 
-def test_lib_change_with_older_mtime_still_reloads(tmp_settings, pm) -> None:
+def test_lib_change_with_older_mtime_still_reloads(tmp_settings, pm, monkeypatch) -> None:
     """指纹不能只看最大 mtime：改动文件时间戳比别的文件旧时也必须触发重载。
 
     场景：备份还原 / cp -p / 跨机同步会把 mtime 覆盖成旧值。
+    同时强制写字节码：等长改写 + 旧 mtime 会让旧 .pyc 被误判有效（本机默认不写 pyc，CI 写）。
     """
     import os
+    import sys
     import time
+
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
 
     root = tmp_settings.workflows_dir
     lib = root / "_lib"

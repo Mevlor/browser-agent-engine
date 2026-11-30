@@ -13,6 +13,7 @@ import hashlib
 import os
 import importlib.util
 import json
+import shutil
 import sys
 import threading
 import time
@@ -491,6 +492,8 @@ class WorkflowRegistry:
         # _lib 公共库同理，清掉缓存保证改动后拿到新代码
         self._drop_workflow_modules(directory)
         self._drop_lib_modules()
+        self._clear_bytecode_cache(Path(directory), self.root / "_lib")
+        importlib.invalidate_caches()
 
         module_name = "ba_workflow_" + hashlib.md5(str(entry_path).encode("utf-8")).hexdigest()[:12]
         spec = importlib.util.spec_from_file_location(module_name, entry_path)
@@ -546,3 +549,16 @@ class WorkflowRegistry:
         for name in list(sys.modules):
             if name == "_lib" or name.startswith("_lib."):
                 sys.modules.pop(name, None)
+
+    @staticmethod
+    def _clear_bytecode_cache(*roots: Path) -> None:
+        """清掉 __pycache__。
+
+        源文件「等长改写 + mtime 压回旧值」时（备份还原/cp -p/跨机同步），
+        时间戳式 .pyc 校验（mtime+大小）会误判旧字节码有效——必须删掉重编译。
+        """
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for cache in root.rglob("__pycache__"):
+                shutil.rmtree(cache, ignore_errors=True)
