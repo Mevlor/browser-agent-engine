@@ -296,6 +296,45 @@ def test_lib_module_change_reloads_dependent_workflows(tmp_settings, pm) -> None
     assert executor.execute("account_a", "demo/lib_hot", {})["v"] == "v2"
 
 
+def test_lib_change_with_older_mtime_still_reloads(tmp_settings, pm) -> None:
+    """指纹不能只看最大 mtime：改动文件时间戳比别的文件旧时也必须触发重载。
+
+    场景：备份还原 / cp -p / 跨机同步会把 mtime 覆盖成旧值。
+    """
+    import os
+    import time
+
+    root = tmp_settings.workflows_dir
+    lib = root / "_lib"
+    lib.mkdir(parents=True)
+    greet = lib / "greet.py"
+    other = lib / "other.py"
+    past = time.time() - 3600
+
+    greet.write_text("def shout():\n    return 'v1'\n", encoding="utf-8")
+    os.utime(greet, (past, past))  # greet 时间戳旧
+    other.write_text("VALUE = 1\n", encoding="utf-8")  # other 时间戳最新
+
+    directory = make_workflow(root, "demo/lib_old_mtime", workflow_id="demo/lib_old_mtime")
+    (directory / "workflow.py").write_text(
+        "from _lib.greet import shout\n\n"
+        "def execute(tab, params, context):\n"
+        "    return {'success': True, 'v': shout()}\n",
+        encoding="utf-8",
+    )
+    registry = WorkflowRegistry(tmp_settings)
+    executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
+    make_profile(pm, "account_a", 9701)
+
+    assert executor.execute("account_a", "demo/lib_old_mtime", {})["v"] == "v1"
+
+    # 改 greet，但时间戳仍压回旧值——最大 mtime 指纹会漏掉这个改动
+    greet.write_text("def shout():\n    return 'v2'\n", encoding="utf-8")
+    os.utime(greet, (past, past))
+
+    assert executor.execute("account_a", "demo/lib_old_mtime", {})["v"] == "v2"
+
+
 def test_load_error_for_broken_syntax(tmp_settings, registry) -> None:
     root = tmp_settings.workflows_dir
     make_workflow(root, "ecommerce/broken", code="def execute(:\n    pass\n")

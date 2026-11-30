@@ -71,18 +71,24 @@ def _check_default(manifest: WorkflowManifest, name: str, spec: Any, annotation:
         ) from exc
 
 
-def _dir_signature(directory: Path) -> int:
-    """目录内所有 .py 的最大 mtime，用于判断辅助模块是否变化。"""
-    latest = 0
+def _dir_signature(directory: Path) -> str:
+    """目录内所有 .py 的内容指纹（相对路径 + 文件内容摘要）。
+
+    不能只用「最大 mtime」：文件被旧时间戳覆盖（备份还原、cp -p、跨机同步）时
+    最大 mtime 可能不变，会漏掉更新。
+    """
+    digest = hashlib.md5()
     try:
-        for path in directory.rglob("*.py"):
-            try:
-                latest = max(latest, path.stat().st_mtime_ns)
-            except OSError:
-                continue
+        paths = sorted(directory.rglob("*.py"))
     except OSError:
-        return 0
-    return latest
+        return "0"
+    for path in paths:
+        try:
+            digest.update(str(path.relative_to(directory)).replace("\\", "/").encode("utf-8"))
+            digest.update(path.read_bytes())
+        except OSError:
+            continue
+    return digest.hexdigest()
 
 
 def _version_key(version: str) -> tuple[int, int, int]:
@@ -121,11 +127,13 @@ class WorkflowRegistry:
         self._entries: dict[tuple[str, str], _Entry] = {}
         self._enabled: dict[tuple[str, str], bool] = {}
         self._errors: list[str] = []
-        self._module_cache: dict[tuple[str, int, int, int], ModuleType] = {}
+        self._module_cache: dict[tuple[str, str, str], ModuleType] = {}
         self._models: dict[tuple[str, str], type[BaseModel]] = {}
         self._scan_signature: tuple = ()
         self._last_signature_check = 0.0
         self._lock = threading.RLock()
+        #: 模块导入专用锁：sys.path / sys.modules / 模块缓存的并发窗口全靠它串行
+        self._import_lock = threading.Lock()
 
         if scan_on_init:
             self.scan_workflows()
@@ -455,20 +463,21 @@ class WorkflowRegistry:
         if not entry_path.is_file():
             raise WorkflowLoadError(manifest.id, f"入口文件不存在: {manifest.entry}")
 
-        # 缓存键包含「入口 mtime + 目录内所有 .py 的最大 mtime」，
-        # 这样只改同目录的 helper 模块也会触发重新导入；
-        # _lib 公共库的 mtime 也参与——改公共库时引用它的 Workflow 一起重载。
+        # 缓存键 = 入口路径 + 目录内容指纹 + _lib 公共库指纹：
+        # 只改同目录 helper 或只改公共库，都会触发重新导入。
         cache_key = (
             str(entry_path),
-            entry_path.stat().st_mtime_ns,
             _dir_signature(entry_path.parent),
             _dir_signature(self.root / "_lib"),
         )
-        module = self._module_cache.get(cache_key)
-        if module is None:
-            module = self._import_module(manifest.id, entry_path)
-            self._module_cache = {k: v for k, v in self._module_cache.items() if k[0] != str(entry_path)}
-            self._module_cache[cache_key] = module
+        # 导入全程持有专用锁：sys.path 增删、sys.modules 清理、缓存读写必须串行，
+        # 否则并发加载时同名 helper 会跨 Workflow 污染
+        with self._import_lock:
+            module = self._module_cache.get(cache_key)
+            if module is None:
+                module = self._import_module(manifest.id, entry_path)
+                self._module_cache = {k: v for k, v in self._module_cache.items() if k[0] != str(entry_path)}
+                self._module_cache[cache_key] = module
 
         func = getattr(module, manifest.function, None)
         if not callable(func):
@@ -476,6 +485,7 @@ class WorkflowRegistry:
         return func
 
     def _import_module(self, workflow_id: str, entry_path: Path) -> ModuleType:
+        """加载 Workflow 入口模块。必须在 _import_lock 下调用。"""
         directory = str(entry_path.parent)
         # 同目录辅助模块也参与热加载，且不同 Workflow 的同名 helper 不能互相污染；
         # _lib 公共库同理，清掉缓存保证改动后拿到新代码
