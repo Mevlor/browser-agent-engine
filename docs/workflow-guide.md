@@ -162,6 +162,10 @@ def execute(tab, params, context):
     ...
 ```
 
+AI 侧的认知通道：MCP 工具 `describe_credentials` 返回**代号 + 字段名清单**（值永远
+不提供），AI 据此知道有哪些凭据、怎么取字段；登录类 Workflow 的 manifest 建议用
+`choices` 列出可用代号，提交任务时就不会填错。
+
 ## 9. 最小可用示例
 
 ```python

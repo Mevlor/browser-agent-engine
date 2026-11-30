@@ -16,6 +16,8 @@ __pycache__/
 .env
 # 凭据库：只在本机，绝不进 git
 config/credentials.json
+# 本地配置：默认值见 settings.example.json（避免 git pull 与用户修改冲突）
+config/settings.json
 *.local.json
 .ruff_cache/
 

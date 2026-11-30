@@ -30,6 +30,7 @@ from ..executor.inspection import inspect_page as _inspect_page
 from ..managers.profile_manager import ProfileManager
 from ..managers.task_manager import TaskManager
 from ..managers import knowledge
+from ..managers.credential_store import CredentialStore
 from ..managers.workflow_package import export_workflow_zip, import_workflow_zip
 from ..managers.workflow_editor import (
     HISTORY_DIR,
@@ -60,7 +61,7 @@ from ..utils.errors import (
     WorkflowWriteDisabled,
     WorkflowWriteError,
 )
-from ..utils.paths import ensure_dir, is_plain_filename, is_within
+from ..utils.paths import CONFIG_DIR, ensure_dir, is_plain_filename, is_within
 from .config import Settings, load_settings, save_settings
 from .signing import sign_path
 
@@ -89,6 +90,8 @@ class BrowserAgentEngine:
         self._cleanup_thread: threading.Thread | None = None
         #: Workflow 写入串行化：快照/写入/回滚不能交错
         self._workflow_write_lock = threading.Lock()
+        config_dir = settings.config_path.parent if settings.config_path else CONFIG_DIR
+        self.credential_store = CredentialStore(config_dir / "credentials.json")
         self._cleanup_meta: dict[str, Any] = {
             "last_run": None,
             "trigger": None,
@@ -680,6 +683,10 @@ class BrowserAgentEngine:
             write_atomic(path, text)
             self._log.info(f"公共库模块已写入: {rel}")
             return {"name": rel, "size": len(text.encode("utf-8"))}
+
+    def describe_credentials(self) -> list[dict[str, Any]]:
+        """凭据契约视图：代号 + 字段名清单。值永远不提供（见 credential_store）。"""
+        return self.credential_store.list_meta()
 
     # ---------------------------- Task ----------------------------
     def submit_task(

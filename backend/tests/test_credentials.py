@@ -149,3 +149,18 @@ def test_api_template_and_import_flow(client) -> None:
     resp = client.post("/api/credentials/import/confirm", json={"import_id": preview["import_id"], "overwrite": True})
     assert resp.status_code == 200
     assert resp.json()["imported"] == ["s1"]
+
+
+def test_engine_describe_credentials_exposes_contract_only(tmp_settings, fake_factory) -> None:
+    """describe_credentials 只给代号与字段名，值永不出现。"""
+    from app.core.engine import BrowserAgentEngine
+
+    engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
+    try:
+        engine.credential_store.upsert("shop_a", {"password": "DESCRIBE_SECRET_Q"})
+        meta = engine.describe_credentials()
+        assert meta[0]["alias"] == "shop_a"
+        assert meta[0]["fields"] == ["password"]
+        assert "DESCRIBE_SECRET_Q" not in json.dumps(meta, ensure_ascii=False)
+    finally:
+        engine.shutdown()

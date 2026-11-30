@@ -7,15 +7,13 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ...managers.credential_store import CredentialStore
+from ..dependencies import get_engine
 
 router = APIRouter(prefix="/api/credentials", tags=["credentials"])
 
 
 def get_store(request: Request) -> CredentialStore:
-    store = getattr(request.app.state, "credential_store", None)
-    if store is None:  # lifespan 未执行（正常不会发生）
-        raise RuntimeError("CredentialStore 尚未初始化")
-    return store
+    return get_engine(request).credential_store
 
 
 class CredentialUpsertRequest(BaseModel):

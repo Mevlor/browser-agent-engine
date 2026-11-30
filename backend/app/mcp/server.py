@@ -322,6 +322,17 @@ def write_lib_module(
 
 
 @mcp_server.tool()
+def describe_credentials() -> list[dict[str, Any]]:
+    """凭据契约视图：有哪些凭据代号、各含哪些字段名——**值永远不提供**。
+
+    编写需要账号密码的 Workflow 时用它了解可用代号与字段名；
+    运行时由 `_lib.credentials.load(代号)` 在本机取值，密码等不出本机。
+    任务参数只传代号，不要传密码。
+    """
+    return get_engine_ref().describe_credentials()
+
+
+@mcp_server.tool()
 def export_workflow_archive(
     workflow_id: Annotated[str, Field(description="要导出的 Workflow ID")],
     version: Annotated[
