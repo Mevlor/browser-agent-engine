@@ -594,6 +594,16 @@ def test_workflow_import_export_via_mcp(client, tmp_settings) -> None:
     assert client.get("/api/workflows/demo/echo").status_code == 200
 
 
+def test_workflow_guide_resource() -> None:
+    from app.mcp.server import workflow_guide
+
+    text = workflow_guide()
+    assert "execute(tab, params, context)" in text
+    assert "manifest" in text
+    assert "as_expr=True" in text  # run_js 的坑必须写进去
+    assert "check_cancelled" in text
+
+
 def test_knowledge_tools_and_hints(client) -> None:
     from app.mcp.server import (
         get_knowledge,

@@ -79,6 +79,12 @@ async def run(url: str, profile: str, submit: bool) -> int:
             if missing:
                 return 1
 
+            resources = [str(item.uri) for item in (await session.list_resources()).resources]
+            print(f"资源 {len(resources)} 个: {resources if resources else '无'}")
+            if "workflow://guide" not in resources:
+                print("[FAIL] 缺少 workflow://guide（Workflow 编写规范）")
+                return 1
+
             profiles = _payload(await session.call_tool("list_profiles", {}))
             print(f"Profile 数量: {len(profiles)}")
             for item in profiles:

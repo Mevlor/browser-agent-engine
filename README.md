@@ -544,6 +544,8 @@ python scripts/check_mcp.py --submit --profile account_a
 
 工具总数 33 个，签名里的参数都带 `description`，MCP 客户端会直接展示。
 
+另有只读资源 `workflow://guide`（Workflow 编写规范：manifest 字段、参数规则、execute 契约、TaskContext API、Tab 用法与常见坑），内容来自 `docs/workflow-guide.md`，AI 写代码前应先读。
+
 ### 经验库（knowledge/）
 
 存放**使用者自己的**经验：个人习惯、平台知识、调试教训、业务规则。内容由使用过程中沉淀，不预填；项目的技术约定写在本 README，不放进去。

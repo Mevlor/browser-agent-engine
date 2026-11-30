@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from pydantic import Field
 
 from ..core.engine import ENGINE_VERSION, BrowserAgentEngine
+from ..utils.paths import PROJECT_ROOT
 
 mcp_server = MCPServer(
     name="browser-agent-engine",
@@ -36,6 +37,9 @@ mcp_server = MCPServer(
         "\n"
         "调度控制：准备改一批代码前用 pause_scheduler 暂停（正在跑的任务会跑完），改完 resume_scheduler；"
         "clear_task_queue 只清 QUEUED，不动运行中的任务；get_system_status 看队列、暂停与降级状态。\n"
+        "\n"
+        "写或改 Workflow 前，先读资源 workflow://guide（manifest 字段、参数规则、execute 契约、常见坑），"
+        "不要靠猜或从示例反推。create_workflow / update_workflow 会自动校验，失败会返回具体原因。\n"
         "\n"
         "知识库（list_knowledge / get_knowledge / remember）存放使用者的个人习惯、平台经验与踩过的坑，"
         "内容由使用者在使用中沉淀。部分工具的返回值会自动附上匹配到的经验条目（knowledge_hints），"
@@ -562,6 +566,25 @@ def get_system_status() -> dict[str, Any]:
     paused 为真表示调度暂停，degraded 为真表示孤立线程超限。
     """
     return get_engine_ref().get_system_status()
+
+
+# ---------------------------- 资源（只读文档） ----------------------------
+_GUIDE_PATH = PROJECT_ROOT / "docs" / "workflow-guide.md"
+
+
+@mcp_server.resource(
+    "workflow://guide",
+    name="workflow-guide",
+    title="Workflow 编写规范",
+    description="manifest 字段、参数规则、execute 契约、TaskContext API、Tab 用法与常见坑",
+    mime_type="text/markdown",
+)
+def workflow_guide() -> str:
+    """Workflow 编写规范：写或改 Workflow 前先读这份，避免靠猜。"""
+    try:
+        return _GUIDE_PATH.read_text(encoding="utf-8")
+    except OSError as exc:
+        return f"（规范文件缺失，无法读取 {_GUIDE_PATH}: {exc}）"
 
 
 #: 挂载到 FastAPI 的子应用（路径前缀由 main.py 的 mount 决定）

@@ -1,0 +1,148 @@
+# Workflow 编写规范
+
+面向 AI 与开发者：照这份规范写，产出的 Workflow 才能被引擎正确加载、执行、超时保护与排查。
+
+## 1. 一个 Workflow 是什么
+
+一个目录，包含契约、代码、可选文档：
+
+```text
+workflows/ecommerce/export_orders/
+├── manifest.json      # 对外契约（必填）
+├── workflow.py        # 入口，定义 execute(tab, params, context)（必填）
+└── README.md          # 可选，后台展示用
+```
+
+`workflows/<category>/<name>/` 是常见布局，但真正起作用的是 `manifest.json` 里的 `id`。
+
+## 2. manifest.json
+
+```json
+{
+  "id": "ecommerce/export_orders",
+  "name": "订单导出",
+  "version": "1.0.0",
+  "category": "ecommerce",
+  "description": "导出指定日期范围的订单",
+  "entry": "workflow.py",
+  "function": "execute",
+  "timeout": 1800,
+  "max_runtime": 7200,
+  "params": {
+    "url":         {"type": "string", "required": true, "pattern": "^https?://"},
+    "start_date":  {"type": "string", "required": true, "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "max_rows":    {"type": "integer", "default": 1000, "minimum": 1, "maximum": 5000},
+    "mode":        {"type": "string", "choices": ["fast", "safe"]},
+    "note":        {"type": "string", "allow_blank": true}
+  }
+}
+```
+
+| 字段 | 规则 |
+|---|---|
+| `id` | 小写字母/数字/下划线/中划线，可用 `/` 分层 |
+| `name` | 展示名称 |
+| `version` | 形如 `1.0.0`；不传版本执行时取最高版本 |
+| `category` | 分类，留空取 id 的第一段 |
+| `entry` | 目录内的相对路径，禁止 `..` 与绝对路径 |
+| `function` | 入口函数名，默认 `execute` |
+| `timeout` | 默认空闲超时（秒），心跳可续；`0` 不限制 |
+| `max_runtime` | 绝对运行上限（秒），心跳不能突破；`0` 不限制 |
+| `params` | 参数定义，见下 |
+
+## 3. 参数（严格模式）
+
+类型：`string` / `integer` / `number` / `boolean` / `array` / `object`。
+
+| 约束 | 说明 |
+|---|---|
+| `required` | 必填。string 默认拒绝空串与纯空白，允许空值加 `"allow_blank": true` |
+| `default` | 非必填且未传时自动补全；必须与声明类型严格一致，否则整个 Workflow 标记为不合法 |
+| `pattern` | string 正则（search 语义） |
+| `min_length` / `max_length` | string 长度、array 元素数 |
+| `minimum` / `maximum` | integer / number 数值范围 |
+| `choices` | 取值枚举 |
+
+**严格模式**：缺必填、类型不符（`"5"` 不自动转 5）、多余字段（多半是拼写错误）都会在提交时被拒绝。不要指望自动类型转换。
+
+## 4. execute 契约
+
+```python
+def execute(tab, params, context):
+    ...
+    return {"success": True, "message": "...", "data": {...}, "files": []}
+```
+
+- `tab`：DrissionPage 的 ChromiumTab，**只能用它**，不要自己启浏览器
+- `params`：已经过校验的参数 dict，类型与 manifest 一致
+- `context`：TaskContext，见下
+- 返回值：`{"success": bool, "message": str, "data": any, "files": [str]}`；返回 `None` 或非 dict 会被包装成 `{"success": True, "data": ...}`
+
+## 5. TaskContext
+
+| 成员 | 行为 |
+|---|---|
+| `context.log(msg, level="INFO")` | 写任务日志，level 可为 `INFO` / `WARNING` / `ERROR` |
+| `context.check_cancelled()` | 任务被取消时抛异常。**循环与长等待里必须定期调用** |
+| `context.heartbeat(extend=None)` | 上报“仍在推进”，把超时死线往后推一个窗口。长任务每处理完一批调一次 |
+| `context.download_dir` | 产物目录（Path），产物只能写这里 |
+| `context.add_file(path)` | 登记产物，路径必须在 `download_dir` 内 |
+| `context.screenshot(tab, name="screenshot")` | 保存截图，返回路径 |
+| `context.params` / `context.task_id` / `context.profile_id` | 上下文信息 |
+
+## 6. Tab 用法与常见坑
+
+```python
+tab.get(url)                      # 返回 False 表示加载失败，**不抛异常**
+tab.ele("xpath://button", timeout=15)     # 找元素，超时抛异常
+tab.eles("css:table tr")                  # 找多个
+tab.wait.doc_loaded(timeout=30)           # 等文档加载
+tab.wait.eles_loaded("xpath://table", timeout=30)
+tab.run_js(script, as_expr=True)          # 必须 as_expr=True 才有返回值
+tab.get_screenshot(path=...)
+```
+
+必须遵守：
+
+1. **`tab.get(url)` 失败返回 False**，必须显式判断并 raise，否则失败会被当成成功。
+2. **`run_js` 必须传 `as_expr=True`**，否则脚本被包成 `function(){}` 且没有 return，永远拿到 `None`。
+3. **选择器**：优先 `id` / `name` / `data-*` / `aria-label` / 文字定位；禁止 `//div[3]/div[2]` 这类位置路径；哈希 class（`css-xxx`、`sc-xxx`、长随机串）不能全等匹配。
+4. **iframe 里的元素**找不到时，先切 frame 再定位。
+5. 弹窗、遮挡会让点击失败：点击前确认元素可见可点，必要时先滚动。
+6. 同目录可以放 `helper.py` 等辅助模块，`from helper import xxx` 可用；不同 Workflow 的同名模块互不污染。
+
+## 7. 时间与取消
+
+- `timeout`：空闲超时，`context.heartbeat()` 能续期；`0` 不限制
+- `max_runtime`：绝对上限，心跳也救不了；`0` 不限制
+- 提交时可覆盖 manifest 的值
+- 被取消时 `check_cancelled()` 抛异常，**不要吞掉**，让它冒泡
+
+## 8. 最小可用示例
+
+```python
+from pathlib import Path
+
+def execute(tab, params, context):
+    url = str(params["url"])
+    context.log(f"打开 {url}")
+    if tab.get(url) is False:
+        raise RuntimeError(f"页面打开失败: {url}")
+    tab.wait.doc_loaded(timeout=30)
+    context.check_cancelled()
+
+    rows = tab.eles("css:table tbody tr", timeout=15)
+    out = Path(context.download_dir) / "rows.csv"
+    out.write_text("\n".join(r.text for r in rows), encoding="utf-8")
+    context.add_file(out)
+    context.log(f"导出 {len(rows)} 行")
+
+    return {"success": True, "message": f"共 {len(rows)} 行", "data": {"count": len(rows)}}
+```
+
+## 9. 安全边界
+
+- Workflow 是本地可信 Python 代码，不要引入来源不明的脚本
+- 不要操作 Profile / 浏览器生命周期（启动、关闭、换端口都不允许）
+- 不要在 Workflow 里读写 `workflows/`、`knowledge/` 以外的敏感路径
+- 凭证（账号密码、token）不要硬编码在代码里，用参数传入或走登录态
