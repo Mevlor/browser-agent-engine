@@ -5,12 +5,12 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# 运行时数据
-profiles/
-data/
-logs/
-downloads/
-screenshots/
+# 运行时数据（锚定仓库根，避免把 frontend/src/pages/Logs、Profiles 等源码目录一起忽略）
+/profiles/
+/data/
+/logs/
+/downloads/
+/screenshots/
 
 # 本地环境
 .env
