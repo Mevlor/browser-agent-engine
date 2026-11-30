@@ -25,7 +25,11 @@
     "screenshots": "./screenshots",
     "profiles": "./profiles",
     "workflows": "./workflows",
+    "knowledge": "./knowledge",
     "log_retention_days": 14,
     "artifact_retention_days": 30
+  },
+  "workflow": {
+    "write_enabled": true
   }
 }
