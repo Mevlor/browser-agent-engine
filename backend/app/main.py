@@ -17,10 +17,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .api.routes import profiles, results, system, tasks, workflows
+from .api.routes import credentials, profiles, results, system, tasks, workflows
 from .core.config import Settings, load_settings
 from .core.engine import ENGINE_VERSION, BrowserAgentEngine
 from .core.signing import verify_path
+from .managers.credential_store import CredentialStore
 from .mcp.server import mcp_app, mcp_server, set_engine
 from .utils.errors import (
     BrowserAgentError,
@@ -49,7 +50,7 @@ from .utils.errors import (
     WorkflowWriteDisabled,
 )
 from .utils.logger import configure_logging
-from .utils.paths import PROJECT_ROOT, ensure_dir
+from .utils.paths import CONFIG_DIR, PROJECT_ROOT, ensure_dir
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 
@@ -144,6 +145,10 @@ def create_app(
         lifespan=lifespan,
     )
 
+    # 凭据库：config/credentials.json，写值不回显（MCP 不暴露）
+    config_dir = settings.config_path.parent if settings.config_path else CONFIG_DIR
+    app.state.credential_store = CredentialStore(config_dir / "credentials.json")
+
     if enable_mcp:
         # Mount 对 "/mcp"（无尾斜杠）只是部分匹配，会被后注册的根挂载抢先；
         # 这里在路由前统一补成 "/mcp/"。
@@ -211,6 +216,7 @@ def create_app(
     app.include_router(tasks.router)
     app.include_router(results.router)
     app.include_router(system.router)
+    app.include_router(credentials.router)
 
     # 产物下载：StaticFiles 自带路径穿越防护
     app.mount("/files/downloads", StaticFiles(directory=str(settings.downloads_dir)), name="downloads")

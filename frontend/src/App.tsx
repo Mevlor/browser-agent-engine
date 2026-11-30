@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 
 import AppLayout from './layouts/AppLayout';
+import Credentials from './pages/Credentials';
 import Dashboard from './pages/Dashboard';
 import Logs from './pages/Logs';
 import Profiles from './pages/Profiles';
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/workflows" element={<Workflows />} />
         <Route path="/tasks" element={<Tasks />} />
         <Route path="/logs" element={<Logs />} />
+        <Route path="/credentials" element={<Credentials />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

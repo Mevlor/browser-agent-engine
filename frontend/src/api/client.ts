@@ -3,6 +3,8 @@ import axios, { AxiosError } from 'axios';
 import type {
   AppSettings,
   Artifact,
+  CredentialImportPreview,
+  CredentialMeta,
   Metrics,
   Profile,
   SystemStatus,
@@ -120,4 +122,26 @@ export const api = {
   taskFiles: async (id: string): Promise<Artifact[]> => (await http.get(`/tasks/${id}/files`)).data.items,
   taskScreenshots: async (id: string): Promise<Artifact[]> =>
     (await http.get(`/tasks/${id}/screenshots`)).data.items,
+
+  // ---- credentials（写值不回显：接口只回代号/字段名） ----
+  listCredentials: async (): Promise<CredentialMeta[]> => (await http.get('/credentials')).data.items,
+  upsertCredential: async (payload: {
+    alias: string;
+    fields: Record<string, string>;
+    remove_fields?: string[];
+  }): Promise<CredentialMeta> => (await http.put('/credentials', payload)).data.credential,
+  deleteCredential: async (alias: string): Promise<boolean> =>
+    (await http.delete(`/credentials/${encodeURIComponent(alias)}`)).data.deleted,
+  downloadCredentialTemplate: async (): Promise<Blob> =>
+    (await http.get('/credentials/template', { responseType: 'blob' })).data,
+  previewCredentialImport: async (file: File): Promise<CredentialImportPreview> => {
+    const form = new FormData();
+    form.append('file', file);
+    return (await http.post('/credentials/import/preview', form)).data;
+  },
+  confirmCredentialImport: async (
+    importId: string,
+    overwrite: boolean,
+  ): Promise<{ imported: string[]; skipped: string[] }> =>
+    (await http.post('/credentials/import/confirm', { import_id: importId, overwrite })).data,
 };

@@ -2,6 +2,7 @@ import {
   ApiOutlined,
   DashboardOutlined,
   FileTextOutlined,
+  KeyOutlined,
   PlayCircleOutlined,
   SettingOutlined,
   ThunderboltOutlined,
@@ -20,6 +21,7 @@ const MENU = [
   { key: '/workflows', icon: <ThunderboltOutlined />, label: <Link to="/workflows">Workflow 管理</Link> },
   { key: '/tasks', icon: <PlayCircleOutlined />, label: <Link to="/tasks">Task 任务中心</Link> },
   { key: '/logs', icon: <FileTextOutlined />, label: <Link to="/logs">日志与结果</Link> },
+  { key: '/credentials', icon: <KeyOutlined />, label: <Link to="/credentials">凭据库</Link> },
   { key: '/settings', icon: <SettingOutlined />, label: <Link to="/settings">系统设置</Link> },
 ];
 
@@ -29,6 +31,7 @@ const TITLES: Record<string, string> = {
   '/workflows': 'Workflow 管理',
   '/tasks': 'Task 任务中心',
   '/logs': '日志与结果',
+  '/credentials': '凭据库',
   '/settings': '系统设置',
 };
 

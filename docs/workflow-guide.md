@@ -142,6 +142,24 @@ workflows/
 - 改 `_lib` 后引用它的 Workflow 自动重载，无需重启；但 `_lib` 的变更不在
   Workflow 快照/回滚范围内，需要版本追溯时提交 git
 
+### 凭据（账号密码、API key、cookie……）
+
+凭据存 `config/credentials.json`，写入口是管理后台「凭据库」页面（支持 Excel 批量导入）。
+**值只进不出**：接口只回代号和字段名，AI / MCP 永远拿不到值。因此：
+
+- Workflow 需要密码等敏感值时，用 `_lib.credentials.load(代号)` 在执行期读取
+- **禁止**把密码放进任务参数（params 会落库、进日志，外部智能体也会拒绝传递）
+- Workflow 需要哪些凭据字段，在它的 manifest description 或 README 里写明
+  （如「读取凭据 shop_pdd 的 username/password/api_key」），保持字段契约有据可查
+
+```python
+from _lib.credentials import load
+
+def execute(tab, params, context):
+    creds = load(params["account"])   # account 是代号，不是密码
+    ...
+```
+
 ## 9. 最小可用示例
 
 ```python

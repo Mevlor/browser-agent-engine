@@ -18,5 +18,8 @@ mcp==2.3.0
 pystray==0.19.5
 Pillow==13.0.0
 
+# Excel 导入解析（凭据库批量导入）
+openpyxl==3.1.5
+
 # 测试
 pytest==9.2.0

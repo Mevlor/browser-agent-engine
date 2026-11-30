@@ -198,3 +198,22 @@ export interface Metrics {
   workflows: WorkflowMetrics[];
   errors: { error_type: string; count: number }[];
 }
+
+export interface CredentialMeta {
+  alias: string;
+  fields: string[];
+  updated_at: string | null;
+}
+
+export interface CredentialImportRow {
+  alias: string;
+  fields: string[];
+  masked: Record<string, string>;
+  will_overwrite: boolean;
+}
+
+export interface CredentialImportPreview {
+  import_id: string;
+  rows: CredentialImportRow[];
+  total: number;
+}

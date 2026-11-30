@@ -97,6 +97,11 @@ def main(argv: list[str] | None = None) -> int:
             (folder / "settings.json").write_text(
                 json.dumps(settings.to_json(), ensure_ascii=False, indent=2), encoding="utf-8"
             )
+        # 凭据库：与 settings.json 同目录，存在就一起备份（含明文密码，备份目录勿外传）
+        if config_path:
+            credentials_path = Path(config_path).parent / "credentials.json"
+            if credentials_path.is_file():
+                shutil.copy2(credentials_path, folder / "credentials.json")
     except Exception as exc:
         shutil.rmtree(folder, ignore_errors=True)
         print(f"[FAIL] 备份失败: {exc}")
