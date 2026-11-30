@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from types import SimpleNamespace
 
@@ -319,6 +320,49 @@ def test_pause_after_slot_granted_does_not_start(demo_workflow, build_env, pm, m
     env.scheduler.resume()
     wait_for(lambda: _terminal(env, task.id), timeout=5)
     assert env.tm.get_task(task.id).status == TaskStatus.SUCCESS
+
+
+def test_stop_after_gate_tracks_running_task(demo_workflow, build_env, pm, monkeypatch) -> None:
+    """stop() 插在门闩之后、执行体启动之前：登记必须已就位，停止流程要等住该任务。
+
+    mark_running 与 _running 登记必须原子，否则 stop() 的快照里没有这个任务，
+    会直接返回，让任务在调度器已停止后继续执行。
+    """
+    make_profile(pm, "account_a", 9701)
+    env = build_env(max_concurrent=1)
+
+    original_run = env.scheduler._run_task
+    probe: dict = {}
+
+    def run_with_stop(task, *args, **kwargs):
+        # 门闩刚放锁、执行体还没启动——此刻登记必须已经完成
+        probe["registered"] = task.id in env.scheduler._running
+
+        def _stop():
+            env.scheduler.stop(timeout=8)
+            probe["status_after_stop"] = env.tm.get_task(task.id).status
+
+        stopper = threading.Thread(target=_stop, daemon=True)
+        stopper.start()
+        probe["stopper"] = stopper
+        return original_run(task, *args, **kwargs)
+
+    monkeypatch.setattr(env.scheduler, "_run_task", run_with_stop)
+
+    task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 2.0})
+    wait_for(lambda: _terminal(env, task.id), timeout=10)
+
+    assert probe["registered"] is True, "mark_running 与 _running 登记不是原子的"
+
+    probe["stopper"].join(timeout=10)
+    assert not probe["stopper"].is_alive(), "stop() 卡死"
+    status = probe["status_after_stop"]
+    assert status in (
+        TaskStatus.SUCCESS,
+        TaskStatus.FAILED,
+        TaskStatus.CANCELLED,
+        TaskStatus.TIMEOUT,
+    ), f"stop() 返回时任务仍在执行: {status}"
 
 
 def test_clear_queue_cancels_dequeued_task(demo_workflow, build_env, pm) -> None:

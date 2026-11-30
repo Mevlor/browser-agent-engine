@@ -475,8 +475,12 @@ class TaskScheduler:
                         self._tm.mark_running(task_id)
                     except TaskStateError:
                         continue
+                    # 登记必须与 mark_running 同锁：stop() 只认 _running 里的任务，
+                    # 若先放锁再登记，停止流程会漏掉刚开跑的任务
+                    running = _RunningTask(task.id, task.profile_id, threading.Event())
+                    self._running[task.id] = running
 
-                self._run_task(task)
+                self._run_task(task, running)
             finally:
                 with self._lock:
                     self._inflight -= 1
@@ -495,42 +499,42 @@ class TaskScheduler:
                 return "ok"
 
     # ---------------------------- 执行单个任务 ----------------------------
-    def _run_task(self, task: TaskInfo) -> None:
-        """监督者：Workflow 在独立线程执行，卡死时可以放弃它而不阻塞队列。"""
-        running = _RunningTask(task.id, task.profile_id, threading.Event())
-        with self._lock:
-            self._running[task.id] = running
+    def _run_task(self, task: TaskInfo, running: _RunningTask) -> None:
+        """监督者：Workflow 在独立线程执行，卡死时可以放弃它而不阻塞队列。
 
-        # timeout_seconds: None 用系统默认；0 表示不限制（只能用取消/停止结束）
-        # 注意：这里只记录窗口大小，真正计时从 Workflow 开始执行时开始（见 _on_started），
-        # 否则浏览器冷启动的几秒会吃掉任务预算，长任务的心跳也来不及生效。
-        timeout = task.timeout_seconds if task.timeout_seconds is not None else self._default_timeout
-        timeout = int(timeout)
-        running.max_runtime = int(task.max_runtime_seconds or 0)
-        if timeout > 0:
-            running.timeout_slice = timeout
-        else:
-            self._safe_log(task.id, "WARNING", "任务未设置超时（timeout=0），只能手动取消或停止服务")
+        running 已在启动门闩登记进 _running，stop() 从门闩放锁起随时能看到本任务。
+        """
+        try:
+            # timeout_seconds: None 用系统默认；0 表示不限制（只能用取消/停止结束）
+            # 注意：这里只记录窗口大小，真正计时从 Workflow 开始执行时开始（见 _on_started），
+            # 否则浏览器冷启动的几秒会吃掉任务预算，长任务的心跳也来不及生效。
+            timeout = task.timeout_seconds if task.timeout_seconds is not None else self._default_timeout
+            timeout = int(timeout)
+            running.max_runtime = int(task.max_runtime_seconds or 0)
+            if timeout > 0:
+                running.timeout_slice = timeout
+            else:
+                self._safe_log(task.id, "WARNING", "任务未设置超时（timeout=0），只能手动取消或停止服务")
 
-        body = threading.Thread(
-            target=self._execute_body, args=(task, running), name=f"task-{task.id}", daemon=True
-        )
-        body.start()
+            body = threading.Thread(
+                target=self._execute_body, args=(task, running), name=f"task-{task.id}", daemon=True
+            )
+            body.start()
 
-        # 等待结束；心跳会把 deadline 往后推，所以这里循环判断而不是一次等到死
-        finished = self._wait_finished(running)
-        for handle in (running.timer, running.hard_timer):
-            if handle is not None:
-                handle.cancel()
-        running.timer = None
-        running.hard_timer = None
+            # 等待结束；心跳会把 deadline 往后推，所以这里循环判断而不是一次等到死
+            finished = self._wait_finished(running)
+            for handle in (running.timer, running.hard_timer):
+                if handle is not None:
+                    handle.cancel()
+            running.timer = None
+            running.hard_timer = None
 
-        if not finished:
-            self._abandon(task, running, running.timeout_slice or 0)
-
-        with self._lock:
-            self._running.pop(task.id, None)
-        running.done.set()
+            if not finished:
+                self._abandon(task, running, running.timeout_slice or 0)
+        finally:
+            with self._lock:
+                self._running.pop(task.id, None)
+            running.done.set()
         self._maybe_auto_retry(task.id)
 
     def _wait_finished(self, running: _RunningTask) -> bool:
