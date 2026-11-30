@@ -95,6 +95,21 @@ def test_unknown_api_path_returns_json_404(client) -> None:
     assert resp.json()["success"] is False
 
 
+def test_unknown_api_path_returns_json_404_without_frontend_build(tmp_settings, fake_factory, monkeypatch) -> None:
+    """dist/ 不入库：CI 与新克隆在前端构建前，API 404 也必须是统一 JSON 结构。"""
+    import app.main as app_main
+
+    monkeypatch.setattr(app_main, "FRONTEND_DIST", tmp_settings.config_path.parent / "no_dist")
+    engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
+    application = app_main.create_app(tmp_settings, engine=engine, enable_mcp=False)
+    with TestClient(application) as scoped:
+        resp = scoped.get("/api/not-exists")
+        assert resp.status_code == 404
+        body = resp.json()
+        assert body["success"] is False
+        assert body["error"]["message"]
+
+
 def test_settings_get_and_update(client) -> None:
     current = client.get("/api/system/settings").json()["settings"]
     assert current["scheduler"]["max_concurrent_profiles"] == 3

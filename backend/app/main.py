@@ -252,6 +252,22 @@ def create_app(
             },
         )
 
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        # 未匹配路由的统一 JSON 错误。API/文件路径的 404 不依赖前端构建产物——
+        # dist/ 不入库，CI 与新克隆在构建前必须也能返回 {"success": false}
+        if exc.status_code == 404:
+            path = request.url.path.lstrip("/").replace("\\", "/")
+            if path == "api" or path.startswith(("api/", "files/")):
+                return JSONResponse(
+                    status_code=404,
+                    content={"success": False, "error": {"message": "接口不存在"}},
+                )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"success": False, "error": {"message": str(exc.detail)}},
+        )
+
     @app.get("/healthz")
     def healthz() -> dict:
         return {"ok": True}
