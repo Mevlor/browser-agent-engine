@@ -624,17 +624,37 @@ class BrowserAgentEngine:
         timeout: int | None = None,
         max_runtime: int | None = None,
     ) -> TaskInfo:
-        return self.scheduler.submit(
-            profile_id=profile_id,
-            workflow_id=workflow_id,
-            params=params or {},
-            workflow_version=workflow_version,
-            timeout=timeout,
-            max_runtime=max_runtime,
+        return self._annotate_task(
+            self.scheduler.submit(
+                profile_id=profile_id,
+                workflow_id=workflow_id,
+                params=params or {},
+                workflow_version=workflow_version,
+                timeout=timeout,
+                max_runtime=max_runtime,
+            )
         )
 
     def get_task(self, task_id: str) -> TaskInfo:
-        return self.tm.get_task(task_id)
+        return self._annotate_task(self.tm.get_task(task_id))
+
+    def _name_maps(self) -> tuple[dict[str, str], dict[str, str]]:
+        """workflow_id / profile_id -> 名称；已删除的对象查不到，保留任务里的历史名称。"""
+        workflows: dict[str, str] = {}
+        for info in self.registry.list_workflows(include_invalid=True):
+            workflows.setdefault(info.id, (info.name or "").strip())
+        profiles = {p.id: (p.name or "").strip() for p in self.pm.list_profiles()}
+        return workflows, profiles
+
+    def _annotate_tasks(self, tasks: list[TaskInfo]) -> list[TaskInfo]:
+        workflows, profiles = self._name_maps()
+        for task in tasks:
+            task.workflow_name = workflows.get(task.workflow_id, "") or task.workflow_name
+            task.profile_name = profiles.get(task.profile_id, "") or task.profile_name
+        return tasks
+
+    def _annotate_task(self, task: TaskInfo) -> TaskInfo:
+        return self._annotate_tasks([task])[0]
 
     def list_tasks(
         self,
@@ -645,8 +665,10 @@ class BrowserAgentEngine:
         limit: int = 50,
         offset: int = 0,
     ) -> list[TaskInfo]:
-        return self.tm.list_tasks(
-            profile_id=profile_id, workflow_id=workflow_id, status=status, limit=limit, offset=offset
+        return self._annotate_tasks(
+            self.tm.list_tasks(
+                profile_id=profile_id, workflow_id=workflow_id, status=status, limit=limit, offset=offset
+            )
         )
 
     def count_tasks(
@@ -659,7 +681,7 @@ class BrowserAgentEngine:
         return self.tm.count_tasks(profile_id=profile_id, workflow_id=workflow_id, status=status)
 
     def cancel_task(self, task_id: str) -> TaskInfo:
-        return self.scheduler.cancel(task_id)
+        return self._annotate_task(self.scheduler.cancel(task_id))
 
     def delete_profile(self, profile_id: str) -> dict[str, Any]:
         """删除 Profile 记录，保留用户数据目录（登录态不随之删除）。"""
@@ -701,16 +723,20 @@ class BrowserAgentEngine:
         return self.scheduler.clear_queue()
 
     def retry_task(self, task_id: str) -> TaskInfo:
-        return self.scheduler.retry(task_id)
+        return self._annotate_task(self.scheduler.retry(task_id))
 
     def get_task_logs(self, task_id: str, limit: int = 500) -> list[dict[str, Any]]:
         self.tm.get_task(task_id)  # 不存在时抛 TaskNotFound
         return [entry.model_dump(mode="json") for entry in self.tm.get_logs(task_id, limit=limit)]
 
     def get_task_result(self, task_id: str) -> dict[str, Any]:
-        task = self.tm.get_task(task_id)
+        task = self.get_task(task_id)
         return {
             "task_id": task.id,
+            "workflow": task.workflow_id,
+            "workflow_name": task.workflow_name,
+            "profile": task.profile_id,
+            "profile_name": task.profile_name,
             "status": task.status.value,
             "success": task.status == TaskStatus.SUCCESS,
             "result": task.result,
@@ -940,10 +966,13 @@ class BrowserAgentEngine:
 
     def get_metrics(self, days: int = 7, top_errors: int = 5, workflow_limit: int = 20) -> dict[str, Any]:
         data = self.tm.metrics(days=days, top_errors=top_errors, workflow_limit=workflow_limit)
-        # 历史任务保留，但标明对应 Workflow 是否还存在（已删除的目录）
-        known = {info.id for info in self.registry.list_workflows(include_invalid=True)}
+        # 历史任务保留，但标明对应 Workflow 是否还存在（已删除的目录），并带上可读名称
+        names: dict[str, str] = {}
+        for info in self.registry.list_workflows(include_invalid=True):
+            names.setdefault(info.id, (info.name or "").strip())
         for item in data["workflows"]:
-            item["exists"] = item["workflow_id"] in known
+            item["exists"] = item["workflow_id"] in names
+            item["workflow_name"] = names.get(item["workflow_id"], "")
         return data
 
     def runtime_server(self) -> dict[str, Any]:

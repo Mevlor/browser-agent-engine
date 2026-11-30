@@ -38,6 +38,7 @@ from ..utils.errors import (
     WorkflowExecutionError,
     WorkflowInvalid,
 )
+from ..utils.labels import workflow_label
 from ..utils.paths import redact_paths
 
 
@@ -239,6 +240,8 @@ class TaskScheduler:
             params=validated,
             timeout_seconds=int(effective),
             max_runtime_seconds=int(hard_limit),
+            workflow_name=info.name or "",
+            profile_name=profile.name or "",
         )
         self._enqueue(task.id, profile.id)
         return self._tm.get_task(task.id)
@@ -691,7 +694,10 @@ class TaskScheduler:
             context.log_sink = lambda level, message: self._safe_log(task.id, level, message)
             context.heartbeat_sink = lambda extend=None: self._on_heartbeat(task.id, extend)
             context.started_sink = lambda: self._on_started(task.id)
-            context.log(f"开始执行 {task.workflow_id}@{task.workflow_version}（超时 {timeout}s）")
+            context.log(
+                f"开始执行 {workflow_label(self._registry, task.workflow_id, task.workflow_version)}"
+                f"@{task.workflow_version}（超时 {timeout}s）"
+            )
 
             result = self._executor.execute(task.profile_id, task.workflow_id, task.params, context=context)
             if running.abandoned:

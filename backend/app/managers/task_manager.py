@@ -17,6 +17,7 @@ from ..database.database import Database
 from ..database.models import TaskLogRecord, TaskRecord, utcnow
 from ..models.task import ALLOWED_TRANSITIONS, TaskInfo, TaskLogEntry, TaskStatus
 from ..utils.errors import TaskNotFound, TaskStateError
+from ..utils.labels import entity_label
 
 TERMINAL_STATUSES = (
     TaskStatus.SUCCESS,
@@ -49,6 +50,8 @@ class TaskManager:
         workflow_version: str = "",
         timeout_seconds: int | None = None,
         max_runtime_seconds: int | None = None,
+        workflow_name: str = "",
+        profile_name: str = "",
     ) -> TaskInfo:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         record = TaskRecord(
@@ -66,7 +69,11 @@ class TaskManager:
             session.add(record)
             session.flush()
             info = self._to_info(record)
-        self.append_log(task_id, "INFO", f"任务创建: {workflow_id} -> {profile_id}")
+        info.workflow_name = workflow_name or ""
+        info.profile_name = profile_name or ""
+        wf_label = entity_label(workflow_name, workflow_id)
+        pf_label = entity_label(profile_name, profile_id)
+        self.append_log(task_id, "INFO", f"任务创建: {wf_label} -> {pf_label}")
         self._log.info(f"创建任务 {task_id}: {workflow_id} -> {profile_id}")
         return info
 

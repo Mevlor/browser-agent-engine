@@ -21,6 +21,7 @@ from ..core.config import Settings
 from ..managers.profile_manager import ProfileManager
 from ..managers.workflow_registry import WorkflowRegistry
 from ..utils.errors import TaskCancelled, WorkflowExecutionError, WorkflowLoadError
+from ..utils.labels import profile_label, workflow_label
 from ..utils.paths import ensure_dir, is_within
 from .failure_context import capture_failure
 
@@ -206,7 +207,10 @@ class DrissionExecutor:
     ) -> dict[str, Any]:
         browser = self._pm.get_browser(profile_id)
         tab = browser.new_tab()
-        context.log(f"任务开始: workflow={context.workflow_id or '-'} profile={profile_id}")
+        context.log(
+            f"任务开始: workflow={workflow_label(self._registry, context.workflow_id) or '-'} "
+            f"profile={profile_label(self._pm, profile_id)}"
+        )
         # 到这里浏览器与 tab 都就绪，超时从此刻起算（不含启动时间）
         context.mark_started()
 

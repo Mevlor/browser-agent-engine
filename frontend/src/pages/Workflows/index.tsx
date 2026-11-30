@@ -90,11 +90,22 @@ export default function Workflows() {
 
   const columns: ColumnsType<WorkflowInfo> = [
     {
-      title: 'Workflow ID',
-      dataIndex: 'id',
-      render: (id: string) => <a onClick={() => openDetail(id)}>{id}</a>,
+      title: '名称',
+      dataIndex: 'name',
+      render: (name: string, record) => (
+        <a onClick={() => openDetail(record.id)}>{name || record.id}</a>
+      ),
     },
-    { title: '名称', dataIndex: 'name', width: 160 },
+    {
+      title: 'ID',
+      dataIndex: 'id',
+      width: 230,
+      render: (id: string) => (
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {id}
+        </Typography.Text>
+      ),
+    },
     { title: '版本', dataIndex: 'version', width: 90 },
     { title: '分类', dataIndex: 'category', width: 110 },
     {

@@ -17,6 +17,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useEffect, useState } from 'react';
 
 import { api, extractError } from '../api/client';
+import { NameId } from './NameId';
 import { isTerminal, LevelTag, TaskStatusTag } from './StatusTag';
 import { usePolling } from '../hooks/usePolling';
 import type { Artifact, Task, TaskLog, TaskResult } from '../types';
@@ -103,7 +104,13 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
 
   return (
     <Drawer
-      title={taskId ? `任务 ${taskId}` : '任务详情'}
+      title={
+        task
+          ? `${task.workflow_name || task.workflow_id} · ${task.id}`
+          : taskId
+            ? `任务 ${taskId}`
+            : '任务详情'
+      }
       width={760}
       open={open}
       onClose={onClose}
@@ -142,9 +149,14 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                     </Descriptions.Item>
                     <Descriptions.Item label="耗时">{formatDuration(task.duration_seconds)}</Descriptions.Item>
                     <Descriptions.Item label="Workflow">
-                      {task.workflow_id}@{task.workflow_version}
+                      <NameId
+                        name={task.workflow_name}
+                        id={`${task.workflow_id}@${task.workflow_version}`}
+                      />
                     </Descriptions.Item>
-                    <Descriptions.Item label="Profile">{task.profile_id}</Descriptions.Item>
+                    <Descriptions.Item label="Profile">
+                      <NameId name={task.profile_name} id={task.profile_id} />
+                    </Descriptions.Item>
                     <Descriptions.Item label="执行次数">{task.attempts}</Descriptions.Item>
                     <Descriptions.Item label="超时设置">
                       {task.timeout_seconds ? `${task.timeout_seconds}s` : '-'}

@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import { NameId } from '../../components/NameId';
 import { isTerminal, TaskStatusTag } from '../../components/StatusTag';
 import TaskDetailDrawer from '../../components/TaskDetailDrawer';
 import { usePolling } from '../../hooks/usePolling';
@@ -210,8 +211,18 @@ export default function Tasks() {
       width: 170,
       render: (id: string) => <a onClick={() => openDrawer(id)}>{id}</a>,
     },
-    { title: 'Workflow', dataIndex: 'workflow_id', width: 200 },
-    { title: 'Profile', dataIndex: 'profile_id', width: 110 },
+    {
+      title: 'Workflow',
+      dataIndex: 'workflow_id',
+      width: 230,
+      render: (_, record) => <NameId name={record.workflow_name} id={record.workflow_id} />,
+    },
+    {
+      title: 'Profile',
+      dataIndex: 'profile_id',
+      width: 170,
+      render: (_, record) => <NameId name={record.profile_name} id={record.profile_id} />,
+    },
     {
       title: '状态',
       dataIndex: 'status',

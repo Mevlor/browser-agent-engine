@@ -283,6 +283,49 @@ def test_submit_task_passes_max_runtime(client) -> None:
     assert negative.status_code == 422
 
 
+def test_task_exposes_readable_names(client, tmp_settings) -> None:
+    """任务接口以名称为主：workflow_name / profile_name 随任务返回，日志文案同样名称优先。"""
+    make_workflow(
+        tmp_settings.workflows_dir,
+        "demo/named",
+        workflow_id="demo/named",
+        params={"msg": {"type": "string", "required": True}},
+        manifest_extra={"name": "命名测试"},
+    )
+    assert client.post("/api/workflows/rescan").status_code == 200
+    client.post("/api/profiles", json={"id": "account_a", "name": "电商账号 A", "port": 9801})
+
+    resp = client.post(
+        "/api/tasks",
+        json={"workflow": "demo/named", "profile": "account_a", "params": {"msg": "hi"}},
+    )
+    assert resp.status_code == 202
+    task_id = resp.json()["task_id"]
+
+    final = wait_task(client, task_id)
+    assert final["workflow_name"] == "命名测试"
+    assert final["profile_name"] == "电商账号 A"
+
+    listed = client.get("/api/tasks").json()["items"]
+    row = next(item for item in listed if item["id"] == task_id)
+    assert row["workflow_name"] == "命名测试"
+    assert row["profile_name"] == "电商账号 A"
+
+    result = client.get(f"/api/tasks/{task_id}/result").json()
+    assert result["workflow_name"] == "命名测试"
+    assert result["profile_name"] == "电商账号 A"
+
+    # 日志文案：名称优先、id 保留
+    logs = client.get(f"/api/tasks/{task_id}/logs").json()["items"]
+    create_line = next(item["message"] for item in logs if item["message"].startswith("任务创建"))
+    assert "命名测试 (demo/named)" in create_line
+    assert "电商账号 A (account_a)" in create_line
+
+    metrics = client.get("/api/system/metrics").json()
+    metric_row = next(item for item in metrics["workflows"] if item["workflow_id"] == "demo/named")
+    assert metric_row["workflow_name"] == "命名测试"
+
+
 def test_task_submit_validation_errors(client) -> None:
     client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
 

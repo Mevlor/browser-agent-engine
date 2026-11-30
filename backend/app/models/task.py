@@ -51,6 +51,8 @@ class TaskInfo(BaseModel):
     id: str
     profile_id: str
     workflow_id: str
+    workflow_name: str = ""
+    profile_name: str = ""
     workflow_version: str = ""
     params: dict[str, Any] = Field(default_factory=dict)
     status: TaskStatus

@@ -55,6 +55,8 @@ export interface Task {
   id: string;
   profile_id: string;
   workflow_id: string;
+  workflow_name: string;
+  profile_name: string;
   workflow_version: string;
   params: Record<string, unknown>;
   status: TaskStatus;
@@ -175,6 +177,7 @@ export interface UpdateSettingsResult {
 
 export interface WorkflowMetrics {
   workflow_id: string;
+  workflow_name: string;
   exists: boolean;
   total: number;
   finished: number;

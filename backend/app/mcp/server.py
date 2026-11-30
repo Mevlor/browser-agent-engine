@@ -360,16 +360,20 @@ def get_task_status(
 ) -> dict[str, Any]:
     """查询任务状态、耗时、错误信息。
 
-    返回 task_id / workflow / workflow_version / profile / status / attempts /
-    duration_seconds / error。status 取值：PENDING、QUEUED、RUNNING、SUCCESS、
+    返回 task_id / workflow / workflow_name / workflow_version / profile /
+    profile_name / status / attempts / duration_seconds / error。名称字段是可读名称
+    （如「订单导出」「电商账号 A」），Workflow/Profile 已删除时可能为空。
+    status 取值：PENDING、QUEUED、RUNNING、SUCCESS、
     FAILED、CANCELLED、TIMEOUT；后四种是终态。
     """
     task = get_engine_ref().get_task(task_id)
     return {
         "task_id": task.id,
         "workflow": task.workflow_id,
+        "workflow_name": task.workflow_name,
         "workflow_version": task.workflow_version,
         "profile": task.profile_id,
+        "profile_name": task.profile_name,
         "status": task.status.value,
         "attempts": task.attempts,
         "duration_seconds": task.duration_seconds,

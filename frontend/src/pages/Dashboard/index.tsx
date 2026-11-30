@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import { NameId } from '../../components/NameId';
 import { TaskStatusTag } from '../../components/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
 import type { Metrics, WorkflowMetrics, SystemStatus, Task } from '../../types';
@@ -17,8 +18,17 @@ const columns: ColumnsType<Task> = [
     dataIndex: 'id',
     render: (id: string) => <Link to={`/tasks?task=${id}`}>{id}</Link>,
   },
-  { title: 'Workflow', dataIndex: 'workflow_id' },
-  { title: 'Profile', dataIndex: 'profile_id', width: 110 },
+  {
+    title: 'Workflow',
+    dataIndex: 'workflow_id',
+    render: (_, record) => <NameId name={record.workflow_name} id={record.workflow_id} />,
+  },
+  {
+    title: 'Profile',
+    dataIndex: 'profile_id',
+    width: 170,
+    render: (_, record) => <NameId name={record.profile_name} id={record.profile_id} />,
+  },
   {
     title: '状态',
     dataIndex: 'status',
@@ -45,7 +55,7 @@ const metricColumns: ColumnsType<WorkflowMetrics> = [
     dataIndex: 'workflow_id',
     render: (value: string, record) => (
       <Space size={4}>
-        <span>{value}</span>
+        <NameId name={record.workflow_name} id={value} />
         {!record.exists && <Tag color="default">已删除</Tag>}
       </Space>
     ),
@@ -120,7 +130,9 @@ export default function Dashboard() {
         <Alert
           type="warning"
           showIcon
-          message={`${errorProfiles.length} 个 Profile 处于 ERROR：${errorProfiles.map((p) => p.id).join(', ')}`}
+          message={`${errorProfiles.length} 个 Profile 处于 ERROR：${errorProfiles
+            .map((p) => (p.name ? `${p.name} (${p.id})` : p.id))
+            .join(', ')}`}
           action={<Link to="/profiles">去处理</Link>}
         />
       )}
