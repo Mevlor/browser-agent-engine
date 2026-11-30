@@ -69,6 +69,17 @@ def make_icon(state: str) -> Any:
     return image
 
 
+def watch_state(healthy: bool, alive: bool) -> str:
+    """托盘状态判定：healthy=服务可访问，alive=进程由本托盘拉起并存活。
+
+    服务健康但不是本托盘启动的（外部启动）同样算 running，
+    否则后台监控会把「外部启动」的正常服务打回「未启动」。
+    """
+    if healthy:
+        return "running"
+    return "starting" if alive else "stopped"
+
+
 class EngineTray:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
@@ -166,9 +177,13 @@ class EngineTray:
         while True:
             alive = self.proc is not None and self.proc.poll() is None
             healthy = self._health()
-            if healthy and alive:
-                self._set_state("running", f"Browser Agent Engine（运行中 {_base_url()}）")
-            elif alive:
+            state = watch_state(healthy, alive)
+            if state == "running":
+                if alive:
+                    self._set_state("running", f"Browser Agent Engine（运行中 {_base_url()}）")
+                else:
+                    self._set_state("running", f"Browser Agent Engine（外部启动 {_base_url()}，托盘无法停止）")
+            elif state == "starting":
                 self._set_state("starting", "Browser Agent Engine（启动中）")
             else:
                 self._set_state("stopped", "Browser Agent Engine（未启动）")

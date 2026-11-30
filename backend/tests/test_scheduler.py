@@ -291,6 +291,36 @@ def test_pause_requeues_task_waiting_for_slot(demo_workflow, build_env, pm) -> N
     assert env.tm.get_task(waiter.id).status == TaskStatus.SUCCESS
 
 
+def test_pause_after_slot_granted_does_not_start(demo_workflow, build_env, pm, monkeypatch) -> None:
+    """暂停插在「拿到并发许可」与「正式开跑」之间：启动门闩必须拦住，任务回队不执行。"""
+    make_profile(pm, "account_a", 9701)
+    env = build_env(max_concurrent=1)
+
+    original = env.scheduler._acquire_slot
+    fired = {"done": False}
+
+    def acquire_then_pause() -> str:
+        outcome = original()
+        if outcome == "ok" and not fired["done"]:
+            fired["done"] = True
+            env.scheduler.pause()
+        return outcome
+
+    monkeypatch.setattr(env.scheduler, "_acquire_slot", acquire_then_pause)
+
+    task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.1})
+    wait_for(lambda: fired["done"], timeout=3)
+    time.sleep(0.5)  # 给它冲过线的机会；门闩应当拦住
+    current = env.tm.get_task(task.id)
+    assert current.status == TaskStatus.QUEUED, "拿到许可后的暂停没有拦住任务"
+    assert current.started_at is None
+    assert task.id in list(env.scheduler._queues.get("account_a", [])), "任务没有放回队列"
+
+    env.scheduler.resume()
+    wait_for(lambda: _terminal(env, task.id), timeout=5)
+    assert env.tm.get_task(task.id).status == TaskStatus.SUCCESS
+
+
 def test_clear_queue_cancels_dequeued_task(demo_workflow, build_env, pm) -> None:
     """清队列必须覆盖已出队、尚未开跑的任务，不能只扫 _queues。"""
     make_profile(pm, "account_a", 9701)

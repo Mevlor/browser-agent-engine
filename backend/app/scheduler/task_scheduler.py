@@ -337,19 +337,29 @@ class TaskScheduler:
             inflight = list(self._inflight_ids)
 
         cancelled: list[str] = []
-        for task_ids in [*pending.values(), inflight]:
+
+        def _cancel_one(task_id: str) -> bool:
+            try:
+                task = self._tm.get_task(task_id)
+            except TaskNotFound:
+                return False
+            if task.status != TaskStatus.QUEUED:
+                return False  # 已开跑的不受影响
+            try:
+                self._tm.mark_cancelled(task_id, "排队任务已被手动清空")
+            except TaskStateError:
+                return False
+            return True
+
+        # 已出队未开跑的：与启动门闩共用一把锁串行，避免任务恰好开跑又被取消
+        with self._lock:
+            for task_id in inflight:
+                if _cancel_one(task_id):
+                    cancelled.append(task_id)
+        for task_ids in pending.values():
             for task_id in task_ids:
-                try:
-                    task = self._tm.get_task(task_id)
-                except TaskNotFound:
-                    continue
-                if task.status != TaskStatus.QUEUED:
-                    continue  # 已开跑的不受影响
-                try:
-                    self._tm.mark_cancelled(task_id, "排队任务已被手动清空")
-                except TaskStateError:
-                    continue
-                cancelled.append(task_id)
+                if _cancel_one(task_id):
+                    cancelled.append(task_id)
         self._log.warning(f"清空排队任务: {len(cancelled)} 个")
         return {"cancelled": len(cancelled), "task_ids": cancelled[:50]}
 
@@ -442,10 +452,29 @@ class TaskScheduler:
                     return
                 acquired = True
 
-                # 清队列可能发生在等待并发许可期间，开跑前再确认一次状态
-                task = self._tm.get_task(task_id)
-                if task.status != TaskStatus.QUEUED:
-                    continue
+                # 启动门闩：暂停/停止检查与 mark_running 必须在同一把锁内完成。
+                # 只查任务状态不够——pause 可以插在「拿到并发许可」与「正式开跑」之间，
+                # 门闩把「确认可开跑」和「正式转 RUNNING」变成原子决策。
+                with self._lock:
+                    if self._paused:
+                        self._queues.setdefault(profile_id, deque()).appendleft(task_id)
+                        continue
+                    if self._stopping:
+                        try:
+                            self._tm.mark_cancelled(task_id, "调度器停止，任务未执行")
+                        except TaskStateError:
+                            pass
+                        return
+                    try:
+                        task = self._tm.get_task(task_id)
+                    except TaskNotFound:
+                        continue
+                    if task.status != TaskStatus.QUEUED:
+                        continue  # 等待许可期间已被清队列
+                    try:
+                        self._tm.mark_running(task_id)
+                    except TaskStateError:
+                        continue
 
                 self._run_task(task)
             finally:
@@ -710,10 +739,10 @@ class TaskScheduler:
     def _execute_body(self, task: TaskInfo, running: _RunningTask) -> None:
         timeout = task.timeout_seconds or self._default_timeout
         try:
-            try:
-                self._tm.mark_running(task.id)
-            except TaskStateError as exc:
-                self._safe_log(task.id, "WARNING", f"任务状态已变化，跳过执行: {exc}")
+            # 状态已在启动门闩转为 RUNNING；这里只兜底「门闩之后被改状态」的极端情况
+            current = self._tm.get_task(task.id)
+            if current.status != TaskStatus.RUNNING:
+                self._safe_log(task.id, "WARNING", f"任务状态已变化，跳过执行: {current.status.value}")
                 return
 
             context = self._executor.create_context(task.id, task.profile_id, task.params, task.workflow_id)
