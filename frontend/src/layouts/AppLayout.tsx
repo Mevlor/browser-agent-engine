@@ -60,7 +60,17 @@ export default function AppLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Sider width={220} theme="dark">
+      <Sider
+        width={220}
+        theme="dark"
+        style={{
+          position: 'sticky',
+          top: 0,
+          height: '100vh',
+          alignSelf: 'flex-start',
+          overflowY: 'auto',
+        }}
+      >
         <div style={{ padding: '18px 16px', color: '#fff' }}>
           <Typography.Text strong style={{ color: '#fff', fontSize: 15 }}>
             Browser Agent
