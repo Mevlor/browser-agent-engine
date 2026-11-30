@@ -14,5 +14,9 @@ python-multipart==0.0.34
 # MCP 服务（2.x：mcp.server.mcpserver.MCPServer）
 mcp==2.3.0
 
+# 桌面托盘（scripts/tray.py，可选：双击启动 + 托盘状态）
+pystray==0.19.5
+Pillow==13.0.0
+
 # 测试
 pytest==9.2.0

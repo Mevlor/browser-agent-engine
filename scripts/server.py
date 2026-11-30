@@ -3,7 +3,7 @@
 
 用法：
   python scripts/server.py
-  python scripts/server.py --host 127.0.0.1 --port 8000
+  python scripts/server.py --host 127.0.0.1 --port 9000
 
 默认只监听本机，不对外暴露。MCP 端点为 http://<host>:<port>/mcp。
 """
@@ -54,7 +54,7 @@ def _log_config():
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="启动 Browser Agent Engine")
     parser.add_argument("--host", default=None, help="监听地址，默认取配置（127.0.0.1）")
-    parser.add_argument("--port", type=int, default=None, help="监听端口，默认取配置（8000）")
+    parser.add_argument("--port", type=int, default=None, help="监听端口，默认取配置（9000）")
     parser.add_argument("--log-level", default="info")
     args = parser.parse_args(argv)
 

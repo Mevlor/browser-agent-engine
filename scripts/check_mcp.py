@@ -5,7 +5,7 @@
   python scripts/check_mcp.py                                # 只读检查（工具清单 + 查询）
   python scripts/check_mcp.py --submit --profile account_a   # 额外提交一个 2 秒任务并轮询结果
 
-默认连接 http://127.0.0.1:8000/mcp（可用 --url 覆盖）。
+默认连接 http://127.0.0.1:9000/mcp（可用 --url 覆盖）。
 """
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ async def run(url: str, profile: str, submit: bool) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="MCP 连通性自检")
-    parser.add_argument("--url", default="http://127.0.0.1:8000/mcp")
+    parser.add_argument("--url", default="http://127.0.0.1:9000/mcp")
     parser.add_argument("--profile", default="account_a")
     parser.add_argument("--submit", action="store_true", help="提交一个真实任务验证执行链路")
     args = parser.parse_args(argv)

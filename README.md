@@ -80,6 +80,10 @@ Browser Agent Engine/
 │   ├── tests/                          # 单元测试 + 真实浏览器测试
 │   ├── pytest.ini
 │   └── requirements.txt
+├── Start-Engine.bat                    # 双击启动托盘（后台服务 + 托盘图标）
+├── assets/
+│   ├── icon.ico                        # 托盘与快捷方式图标
+│   └── icon.png
 ├── config/
 │   ├── settings.json                   # 系统配置
 │   └── profiles.json                   # Profile 初始种子（仅数据库为空时导入）
@@ -91,6 +95,9 @@ Browser Agent Engine/
 │   ├── demo_phase2.py                  # 阶段二验收演示
 │   ├── demo_phase3.py                  # 阶段三验收演示
 │   ├── server.py                       # 启动 HTTP 服务（REST + MCP）
+│   ├── tray.py                         # 托盘启动器：图标显示运行状态、菜单启停/复制端点
+│   ├── make_icon.py                    # 重新生成 assets/icon.ico
+│   ├── install-shortcut.ps1            # 创建桌面快捷方式（带图标）
 │   ├── watchdog.py                    # 守护进程（崩溃/僵死/降级自动重启）
 │   ├── backup.py                      # 数据库与配置备份
 │   ├── run_watchdog.bat / run_backup.bat       # 前台运行入口
@@ -140,7 +147,12 @@ cd frontend && npm install && npm run build && cd ..
 
 # 启动 HTTP 服务（REST + MCP + 管理后台 同端口）
 python scripts/server.py
-# 管理后台 http://127.0.0.1:8000/   API 文档 http://127.0.0.1:8000/docs
+# 管理后台 http://127.0.0.1:9000/   API 文档 http://127.0.0.1:9000/docs
+
+# 或者双击 Start-Engine.bat：以托盘方式启动，图标右下角绿点=服务运行中
+# 托盘菜单：打开后台/文档/日志、复制 MCP 端点、启动/停止/重启、退出
+# 要桌面快捷方式（带图标）执行一次：
+#   powershell -ExecutionPolicy Bypass -File scripts\install-shortcut.ps1
 ```
 
 一键整体验收（会真实启动 Chrome、MCP 客户端与临时服务进程，约 2 分钟）：
@@ -152,7 +164,7 @@ python scripts/acceptance.py
 前端开发模式（热更新，需先启动后端）：
 
 ```bash
-cd frontend && npm run dev     # http://127.0.0.1:5173，/api 已代理到 8000
+cd frontend && npm run dev     # http://127.0.0.1:5173，/api 已代理到 9000
 ```
 
 提交任务给调度器（阶段三核心能力，提交即返回 task_id）：
@@ -424,12 +436,12 @@ submit() ──▶ TaskManager(PENDING → QUEUED) ──▶ Profile 队列(dequ
 ## 十、REST API 与 MCP
 
 ```bash
-python scripts/server.py                 # 默认 http://127.0.0.1:8000
+python scripts/server.py                 # 默认 http://127.0.0.1:9000
 python scripts/server.py --port 8010     # 换端口
 ```
 
 - Swagger 文档：`/docs`
-- MCP 端点：`http://127.0.0.1:8000/mcp`（Streamable HTTP）
+- MCP 端点：`http://127.0.0.1:9000/mcp`（Streamable HTTP）
 - 产物下载：`/files/downloads/<task_id>/...`、`/files/screenshots/<task_id>/...`
 
 **同一进程内只有一个 `BrowserAgentEngine` 实例**，REST 与 MCP 都调用它，因此任务、队列、Profile 状态完全一致。
@@ -470,11 +482,11 @@ python scripts/server.py --port 8010     # 换端口
 示例：
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/tasks   -H "Content-Type: application/json"   -d '{"workflow":"ecommerce/export_orders","profile":"account_a",
+curl -X POST http://127.0.0.1:9000/api/tasks   -H "Content-Type: application/json"   -d '{"workflow":"ecommerce/export_orders","profile":"account_a",
        "params":{"url":"https://example.com/orders","start_date":"2026-11-01","end_date":"2026-11-30"}}'
 # {"success":true,"task_id":"task_271b17cb79cf","status":"QUEUED"}
 
-curl http://127.0.0.1:8000/api/tasks/task_271b17cb79cf/result
+curl http://127.0.0.1:9000/api/tasks/task_271b17cb79cf/result
 ```
 
 ### MCP 工具
@@ -501,7 +513,7 @@ curl http://127.0.0.1:8000/api/tasks/task_271b17cb79cf/result
   "mcpServers": {
     "browser-agent": {
       "type": "http",
-      "url": "http://127.0.0.1:8000/mcp"
+      "url": "http://127.0.0.1:9000/mcp"
     }
   }
 }
@@ -511,7 +523,7 @@ Codex CLI（`~/.codex/config.toml`）：
 
 ```toml
 [mcp_servers.browser-agent]
-url = "http://127.0.0.1:8000/mcp"
+url = "http://127.0.0.1:9000/mcp"
 ```
 
 多个客户端连接同一个 URL，服务端仍是同一个调度实例，不会出现多套浏览器管理。
@@ -579,7 +591,7 @@ python scripts/check_mcp.py --submit --profile account_a
 
 ## 十一、Web 管理后台
 
-构建后由 FastAPI 直接托管：`http://127.0.0.1:8000/`。开发模式见「五、快速开始」。
+构建后由 FastAPI 直接托管：`http://127.0.0.1:9000/`。开发模式见「五、快速开始」。
 
 | 页面 | 内容 |
 |---|---|
@@ -695,13 +707,13 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 | 任务一直 `QUEUED` | 该 Profile 有任务在执行，或已达到 `max_concurrent_profiles`；`scheduler.status()` 可看到排队长度 |
 | 任务 `TIMEOUT` 但浏览器还在 | 宽限期内 Workflow 未响应取消，调度器已强制结束进程树（日志有「强制终止」记录），下一次任务会重新拉起浏览器 |
 | 服务重启后任务变成 `FAILED` | 属于预期：`RUNNING` 的任务标记 `Interrupted`（可能已有副作用，不自动重跑）；`PENDING` / `QUEUED` 会保留并在启动后自动重新入队 |
-| 启动服务报端口被占用（8000） | `python scripts/server.py --port 8010`，或改 `config/settings.json` 的 `server.port` |
+| 启动服务报端口被占用（9000） | `python scripts/server.py --port 8010`，或改 `config/settings.json` 的 `server.port` |
 | MCP 客户端连不上 `/mcp` | 确认服务已启动且地址带 `/mcp`；先用 `python scripts/check_mcp.py` 自检；客户端需支持 Streamable HTTP |
 | MCP 工具返回的是 `{"result": [...]}` | 列表型工具的结构化返回格式，取 `result` 字段即可 |
 | PUT `/api/system/settings` 返回 409 | 调整并发上限时存在运行中/排队任务，等空闲后重试（其他配置不受影响） |
 | 打开 `/` 返回一段 JSON 而不是后台页面 | 前端未构建：`cd frontend && npm install && npm run build`，然后重启服务 |
 | 后台页面空白或样式错乱 | 浏览器控制台看资源 404；确认 `frontend/dist` 是最新构建，强刷（Ctrl+F5） |
-| 后台一直显示「引擎未连接」 | 后端未启动或端口不一致；开发模式确认 Vite 代理指向 `127.0.0.1:8000` |
+| 后台一直显示「引擎未连接」 | 后端未启动或端口不一致；开发模式确认 Vite 代理指向 `127.0.0.1:9000` |
 | 改了前端代码刷新没变化 | 生产模式需重新 `npm run build`；开发请用 `npm run dev` |
 | 任务失败想复现 | 失败截图在 `screenshots/<task_id>/`，异常堆栈与 URL 记录在 `WorkflowExecutionError` 与 `logs/engine.log` |
 
@@ -779,7 +791,7 @@ cd frontend && npm run build
 第一版功能已闭环，以下按优先级排列，可按需实施：
 
 1. **真实业务适配**：把示例 Workflow 的选择器替换成实际店铺后台，用真实账号跑一轮「导出订单 + 同步商品」，确认登录态、下载与失败截图符合预期。这是唯一还没用真实站点验证的部分。
-2. **真实三客户端联调**：验收脚本已模拟 3 个 MCP 会话；把同一个 `http://127.0.0.1:8000/mcp` 配到 Codex / Trae / WorkBuddy 再跑一遍更稳妥。
+2. **真实三客户端联调**：验收脚本已模拟 3 个 MCP 会话；把同一个 `http://127.0.0.1:9000/mcp` 配到 Codex / Trae / WorkBuddy 再跑一遍更稳妥。
 3. **Workflow 子进程隔离（v1.1）**：把 Workflow 执行搬到独立子进程，卡死时直接 `terminate()`，不再依赖线程异步异常。代价是 `browser` 不能跨进程传递（子进程自行连 CDP）、日志/产物/心跳走 IPC、每任务多一次进程启动开销。
 4. **稳定性打磨**：超时任务的浏览器回收时机、Chrome 异常退出后的自动重连策略、SQLite 与日志的长期增长清理。
 5. **可选增强**：任务日志 SSE 推送（当前 2s 轮询已够用）、Workflow 选择器的可视化调试、任务执行录屏。

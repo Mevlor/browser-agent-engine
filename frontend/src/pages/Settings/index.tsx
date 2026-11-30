@@ -27,6 +27,22 @@ export default function Settings() {
   const [token, setToken] = useState(() => localStorage.getItem('ba_token') ?? '');
   const [tokenBusy, setTokenBusy] = useState(false);
 
+  const endpointHost = settings?.runtime?.host ?? settings?.server.host ?? '127.0.0.1';
+  const endpointPort = settings?.runtime?.port ?? settings?.server.port ?? 9000;
+  const endpoint = {
+    api: `http://${endpointHost}:${endpointPort}/api`,
+    mcp: `http://${endpointHost}:${endpointPort}/mcp`,
+  };
+
+  const copy = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      message.success(`${label}已复制`);
+    } catch {
+      message.error('复制失败，请手动选中后复制');
+    }
+  };
+
   const load = async () => {
     setLoading(true);
     try {
@@ -260,6 +276,38 @@ export default function Settings() {
             清除
           </Button>
         </Space.Compact>
+      </Card>
+
+      <Card size="small" bordered={false} title="接入地址（复制给 AI 客户端）">
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+          MCP 端点：Codex / Claude / WorkBuddy 等 MCP 客户端用这个地址接入。
+        </Typography.Paragraph>
+        <Space.Compact style={{ width: '100%' }}>
+          <Input readOnly value={endpoint.mcp} />
+          <Button onClick={() => copy(endpoint.mcp, 'MCP 端点')}>复制</Button>
+        </Space.Compact>
+        <Typography.Paragraph type="secondary" style={{ margin: '12px 0 8px' }}>
+          REST API：脚本、curl 用这个地址。
+        </Typography.Paragraph>
+        <Space.Compact style={{ width: '100%' }}>
+          <Input readOnly value={endpoint.api} />
+          <Button onClick={() => copy(endpoint.api, 'REST 地址')}>复制</Button>
+        </Space.Compact>
+        {settings?.server.auth_token_set ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginTop: 12 }}
+            message="已启用访问令牌，客户端请求需携带 X-Auth-Token"
+          />
+        ) : (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginTop: 12 }}
+            message="未启用访问令牌，仅建议在本机使用；对外监听必须先配置令牌"
+          />
+        )}
       </Card>
 
       <Card size="small" bordered={false} title="服务信息">

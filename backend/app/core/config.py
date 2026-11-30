@@ -21,7 +21,7 @@ ENV_CONFIG_PATH = "BROWSER_AGENT_CONFIG"
 
 class ServerSettings(BaseModel):
     host: str = "127.0.0.1"
-    port: int = 8000
+    port: int = 9000
     #: 访问令牌。配置后 /api/* 与 /mcp 需要携带 X-Auth-Token（或 Authorization: Bearer）
     auth_token: str = ""
     #: 是否允许监听非回环地址；必须同时配置 auth_token，否则启动直接拒绝
