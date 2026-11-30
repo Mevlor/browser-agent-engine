@@ -2,7 +2,7 @@
 
 本地单机多 Profile 浏览器自动化引擎。Profile 管身份，Workflow 管能力，Task 管组合，Scheduler 管调度，Executor 管执行。
 
-当前版本：**V1.0 完成**。文档第十九章 7 项验收已由 `scripts/acceptance.py` 自动化跑通（39/39），并补齐了导出、编辑、分页、单实例锁、启动超时与产物清理。
+当前版本：**V1.0 完成**。整体验收已由 `scripts/acceptance.py` 自动化跑通（55/55），覆盖 Profile 独立、并发排队、服务重启恢复、MCP 多客户端、AI 写 Workflow、页面检查等场景。
 
 ## 一、进度
 
@@ -13,7 +13,7 @@
 | 阶段三 | Task Manager、Task Scheduler、队列、超时取消 | 已完成 |
 | 阶段四 | FastAPI、REST API、MCP Server、Engine Service | 已完成 |
 | 阶段五 | Web 管理后台 | 已完成 |
-| 阶段六 | 整体联调（7 项验收 + 异常场景） | 已完成（39/39） |
+| 阶段六 | 整体联调（`acceptance.py` 自动化验收 + 异常场景） | 已完成（55/55） |
 
 ## 二、环境要求
 
@@ -29,7 +29,8 @@ Chrome 路径按「配置 → `CHROME_PATH` 环境变量 → 系统默认安装�
 ## 三、安装
 
 ```bash
-cd "D:/AI项目/Browser Agent Engine"
+git clone https://github.com/Mevlor/browser-agent-engine.git
+cd browser-agent-engine
 
 python -m venv .venv
 .venv\Scripts\activate          # PowerShell: .venv\Scripts\Activate.ps1
@@ -103,7 +104,7 @@ Browser Agent Engine/
 │   ├── run_watchdog.bat / run_backup.bat       # 前台运行入口
 │   ├── install_autostart.bat / uninstall_autostart.bat   # 注册/删除计划任务（需管理员）
 │   ├── check_mcp.py                    # MCP 连通性自检
-│   ├── acceptance.py                   # 整体验收（文档第十九章 7 项 + 异常场景）
+│   ├── acceptance.py                   # 整体验收（自动化验收 + 异常场景）
 │   └── cli_common.py
 ├── profiles/                           # 各账号 Chrome 用户数据目录（敏感，已 gitignore）
 ├── data/browser_agent.db               # SQLite
@@ -667,19 +668,19 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 `tests/test_live_profiles.py` 覆盖：两个独立 Profile 并发启动、端口/目录/进程互不相同、同一 Workflow 在两个 Profile 上复用、localStorage 关闭重启后保留、关闭后进程回收、引擎重启接管同一浏览器进程、真实示例 Workflow 产物正确。
 
-### 文档第十九章验收结果
+### 自动化验收结果
 
-`python scripts/acceptance.py` 实测 **55/55 通过**（2026-11-29）：
+`python scripts/acceptance.py` 实测 **55/55 通过**（2026-11-30）：
 
 | 验收项 | 结果与关键数据 |
 |---|---|
-| 1. Profile 独立性 | 通过：9222/9223 端口、目录、进程均不同 |
+| 1. Profile 独立性 | 通过：29322/29323 端口、目录、进程均不同 |
 | 2. Workflow 解耦 | 通过：同一 `export_orders` 在 A/B 上各导出 2 行，产物齐全 |
 | 3. 不同 Profile 并发 | 通过：两个 2s 任务重叠执行，总耗时 3.16s |
 | 4. 相同 Profile 排队 | 通过：第二个 QUEUED，按 FIFO 依次成功 |
 | 5. 服务重启 | 通过：记录保留、attempts 不变、目录存在、重启后仍 RUNNING 且新任务可跑；排队任务重启后自动继续 |
 | 5b. 崩溃恢复（硬杀进程） | 通过：运行中任务标记 `FAILED(Interrupted)`，错误信息含「服务重启」 |
-| 6. 多个 AI 客户端 | 通过：3 个 MCP 会话并发提交、11 个工具一致、任务同队列串行 |
+| 6. 多个 AI 客户端 | 通过：3 个 MCP 会话并发提交、33 个工具一致、任务同队列串行 |
 | 7. Web 后台 | 通过：首页/SPA 路由/文档/静态资源均可访问 |
 | 8. 异常场景 | 通过：参数校验 400、未知 Workflow 404、停用 Workflow 409、超时 TIMEOUT、取消 CANCELLED、浏览器被杀后状态识别并可重新拉起 |
 
@@ -687,7 +688,8 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 现象 | 原因与处理 |
 |---|---|
-| `端口 9222 已被占用` | 该端口有其他程序（或另一个 Chrome）在监听。换端口或先关闭占用进程；引擎不会盲目接管非本 Profile 的浏览器 |
+| `端口 29322 已被占用` | 该端口有其他程序（或另一个 Chrome）在监听。换端口或先关闭占用进程；引擎不会盲目接管非本 Profile 的浏览器 |
+| 浏览器启动报「用户文件夹没有和已打开的浏览器冲突」 | 多半不是目录问题：调试端口被其他程序的临时连接抢占时，Chrome 会静默放弃调试端口，之后只报连接失败。把 Profile 端口改到系统动态端口范围之外（`netsh int ipv4 show dynamicport tcp` 查看范围，Windows 默认 49152 起，但被某些工具改小过），或稍后重试 |
 | `Profile 目录已被其他引擎实例锁定` | 另一个引擎正在管理该 Profile。确认没有第二个引擎在运行；引擎崩溃后锁会由操作系统自动释放，残留的 `.engine.lock` 文件本身无害 |
 | `未找到 Chrome` | 在 `config/settings.json` 填 `browser.executable_path`，或设置 `CHROME_PATH` |
 | 首次启动某个新 Profile 较慢 | 全新用户数据目录需要初始化，通常 3–5 秒；后续启动与任务复用会快很多 |
@@ -754,7 +756,7 @@ scripts\uninstall_autostart.bat   # 删除这两个计划任务
 
 ```bash
 python scripts/backup.py                 # 备份到 data/backups/，保留最近 14 份
-python scripts/backup.py --keep 30 --dir D:/backup
+python scripts/backup.py --keep 30 --dir ./backups
 ```
 
 - 使用 SQLite 在线备份 API，**服务运行中也能备份**，备份后自动做 `integrity_check`；
