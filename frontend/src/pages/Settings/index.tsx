@@ -17,6 +17,36 @@ import { useEffect, useState } from 'react';
 import { api, extractError } from '../../api/client';
 import type { AppSettings, UpdateSettingsResult } from '../../types';
 
+/** 配置键 → 界面用语。保存结果里回的是配置路径，直接展示用户看不懂。 */
+const SETTING_LABELS: Record<string, string> = {
+  'scheduler.max_concurrent_profiles': '最大并发 Profile 数',
+  'scheduler.default_timeout': '任务默认超时',
+  'scheduler.retry_times': '重试次数上限',
+  'scheduler.auto_retry': '失败自动重试',
+  'storage.artifact_retention_days': '产物保留天数',
+  'storage.log_retention_days': '日志保留天数',
+  'storage.downloads': '下载目录',
+  'storage.screenshots': '截图目录',
+  'storage.database': '数据库路径',
+  'storage.logs': '日志目录',
+  'storage.workflows': 'Workflow 目录',
+  'storage.profiles': 'Profile 目录',
+  'browser.keep_alive': '浏览器保活',
+  'browser.headless': '无头模式',
+  'server.host': '监听地址',
+  'server.port': '监听端口',
+  'server.auth_token': '访问令牌',
+  'workflow.write_enabled': 'AI 写 Workflow 权限',
+};
+
+function settingLabel(entry: string): string {
+  // 形如 `browser.headless（下次启动浏览器生效）`：键翻成中文，括号备注原样保留
+  const cut = entry.indexOf('（');
+  const key = cut >= 0 ? entry.slice(0, cut) : entry;
+  const note = cut >= 0 ? entry.slice(cut) : '';
+  return `${SETTING_LABELS[key] ?? key}${note}`;
+}
+
 export default function Settings() {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm();
@@ -137,10 +167,10 @@ export default function Settings() {
         <Alert
           type="success"
           showIcon
-          message={`已生效：${lastResult.applied.join('、') || '无'}`}
+          message={`已生效：${lastResult.applied.map(settingLabel).join('、') || '无'}`}
           description={
             lastResult.requires_restart.length > 0
-              ? `需要重启生效：${lastResult.requires_restart.join('、')}`
+              ? `需要重启生效：${lastResult.requires_restart.map(settingLabel).join('、')}`
               : undefined
           }
           closable
