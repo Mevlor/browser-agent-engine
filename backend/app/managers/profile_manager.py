@@ -64,9 +64,26 @@ STATUS_CACHE_TTL = 1.0
 
 # ---------------------------- 运行时辅助 ----------------------------
 def _port_in_use(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
+    """端口是否已被占用：存在监听服务，或 Chrome 将无法绑定。
+
+    两段探测缺一不可：
+    - connect 发现有监听（可能是待接管的历史浏览器）；
+    - bind 按 Chrome 调试端口的真实绑定地址（127.0.0.1）探测，能发现
+      「别的程序的连接把该端口当临时源端口占用」这种 connect 看不见的占用
+      （此时 Chrome 会静默放弃调试端口，之后只报连接失败）。
+    注意 bind 不能用通配地址：Windows 上 0.0.0.0 绑定与已存在的
+    127.0.0.1 监听可以共存，会把正在运行的浏览器误判为空闲。
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(timeout)
-        return sock.connect_ex((host, port)) == 0
+        if sock.connect_ex((host, port)) == 0:
+            return True
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, port))
+    except OSError:
+        return True
+    return False
 
 
 def _debug_port_ready(port: int, timeout: float = 1.5) -> bool:
@@ -401,7 +418,10 @@ class ProfileManager:
             # 端口被其他程序占用 → 绝不盲目连接
             self._release_lock(session)
             session.state = ProfileStatus.ERROR
-            session.last_error = f"端口 {profile.port} 已被占用"
+            session.last_error = (
+                f"端口 {profile.port} 已被占用（可能是其他程序的临时连接抢占了该端口，"
+                "稍后重试，或把 Profile 调试端口改到动态端口范围之外）"
+            )
             raise PortAlreadyInUse(profile.port)
 
         # 3) 启动浏览器

@@ -16,7 +16,7 @@
   python scripts/acceptance.py --keep-browser  # 结束后保留浏览器
 
 注意：会使用真实 Chrome 与 config/settings.json 中的 Profile（account_a/b/c），
-      运行前请确保 9322-9324 端口空闲。
+      运行前请确保 29322-29324 端口空闲。
 """
 
 from __future__ import annotations

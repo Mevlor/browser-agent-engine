@@ -29,9 +29,16 @@ export default function Settings() {
 
   const endpointHost = settings?.runtime?.host ?? settings?.server.host ?? '127.0.0.1';
   const endpointPort = settings?.runtime?.port ?? settings?.server.port ?? 9000;
+  // 0.0.0.0 / :: 是监听地址不是访问地址；IPv6 在 URL 里要加方括号
+  const isWildcardHost = !endpointHost || endpointHost === '0.0.0.0' || endpointHost === '::';
+  const hostForUrl = isWildcardHost
+    ? '127.0.0.1'
+    : endpointHost.includes(':')
+      ? `[${endpointHost}]`
+      : endpointHost;
   const endpoint = {
-    api: `http://${endpointHost}:${endpointPort}/api`,
-    mcp: `http://${endpointHost}:${endpointPort}/mcp`,
+    api: `http://${hostForUrl}:${endpointPort}/api`,
+    mcp: `http://${hostForUrl}:${endpointPort}/mcp`,
   };
 
   const copy = async (text: string, label: string) => {
@@ -286,6 +293,14 @@ export default function Settings() {
           <Input readOnly value={endpoint.mcp} />
           <Button onClick={() => copy(endpoint.mcp, 'MCP 端点')}>复制</Button>
         </Space.Compact>
+        {isWildcardHost && (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginTop: 8 }}
+            message={`监听地址是 ${endpointHost}，复制出的是本机回环地址；其他设备访问请把 127.0.0.1 换成这台机器的 IP 或域名`}
+          />
+        )}
         <Typography.Paragraph type="secondary" style={{ margin: '12px 0 8px' }}>
           REST API：脚本、curl 用这个地址。
         </Typography.Paragraph>

@@ -119,6 +119,7 @@ class TaskScheduler:
         self._workers: dict[str, threading.Thread] = {}
         self._running: dict[str, _RunningTask] = {}
         self._inflight = 0  # 已出队但尚未进入 _running 的任务，用于并发配置的忙碌判断
+        self._inflight_ids: dict[str, str] = {}  # task_id -> profile_id，清队列时要一并处理
         self._lock = threading.RLock()
         self._started = False
         self._stopping = False
@@ -332,10 +333,18 @@ class TaskScheduler:
                 raise SchedulerNotRunning()
             pending = {profile_id: list(queue) for profile_id, queue in self._queues.items() if queue}
             self._queues.clear()
+            # 已出队、尚未开跑的任务同样属于排队，不能漏
+            inflight = list(self._inflight_ids)
 
         cancelled: list[str] = []
-        for task_ids in pending.values():
+        for task_ids in [*pending.values(), inflight]:
             for task_id in task_ids:
+                try:
+                    task = self._tm.get_task(task_id)
+                except TaskNotFound:
+                    continue
+                if task.status != TaskStatus.QUEUED:
+                    continue  # 已开跑的不受影响
                 try:
                     self._tm.mark_cancelled(task_id, "排队任务已被手动清空")
                 except TaskStateError:
@@ -407,6 +416,7 @@ class TaskScheduler:
                 task_id = queue.popleft()
                 # 出队即计入 inflight，避免「已出队未开跑」时被误判为空闲
                 self._inflight += 1
+                self._inflight_ids[task_id] = profile_id
 
             acquired = False
             try:
@@ -417,7 +427,13 @@ class TaskScheduler:
                 if task.status != TaskStatus.QUEUED:
                     continue
 
-                if not self._acquire_slot():
+                outcome = self._acquire_slot()
+                if outcome == "paused":
+                    # 等并发许可期间被暂停：放回队首，恢复后按原顺序继续
+                    with self._lock:
+                        self._queues.setdefault(profile_id, deque()).appendleft(task_id)
+                    continue
+                if outcome != "ok":
                     # 调度器正在停止：不要回队，否则任务会永远停在 QUEUED
                     try:
                         self._tm.mark_cancelled(task_id, "调度器停止，任务未执行")
@@ -425,18 +441,29 @@ class TaskScheduler:
                         pass
                     return
                 acquired = True
+
+                # 清队列可能发生在等待并发许可期间，开跑前再确认一次状态
+                task = self._tm.get_task(task_id)
+                if task.status != TaskStatus.QUEUED:
+                    continue
+
                 self._run_task(task)
             finally:
                 with self._lock:
                     self._inflight -= 1
+                    self._inflight_ids.pop(task_id, None)
                 if acquired:
                     self._semaphore.release()
 
-    def _acquire_slot(self) -> bool:
-        while not self._stopping:
+    def _acquire_slot(self) -> str:
+        """等待并发许可。返回 ok / paused / stopping，让调用方区分暂停与停止。"""
+        while True:
+            if self._stopping:
+                return "stopping"
+            if self._paused:
+                return "paused"
             if self._semaphore.acquire(timeout=0.2):
-                return True
-        return False
+                return "ok"
 
     # ---------------------------- 执行单个任务 ----------------------------
     def _run_task(self, task: TaskInfo) -> None:

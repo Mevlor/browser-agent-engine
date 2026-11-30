@@ -9,13 +9,18 @@
 
 from __future__ import annotations
 
+import os
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from ..utils.errors import KnowledgeError
 from ..utils.paths import ensure_dir
+
+#: 同一进程内多个 MCP 会话可能同时 remember，读改写必须串行
+_WRITE_LOCK = threading.Lock()
 
 _TAGS_RE = re.compile(r"^tags:\s*\[(.*)\]\s*$", re.IGNORECASE)
 _SCOPE_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]*$", re.IGNORECASE)
@@ -197,21 +202,25 @@ def remember(
     }
     block = _render_entry(entry)
 
-    if path.is_file():
-        text = path.read_text(encoding="utf-8")
-        pattern = re.compile(
-            rf"^##[ \t]+{re.escape(title_text)}[ \t]*$.*?(?=^##[ \t]|\Z)",
-            re.MULTILINE | re.DOTALL,
-        )
-        if pattern.search(text):
-            text = pattern.sub(block + "\n\n", text, count=1)
-            action = "updated"
+    with _WRITE_LOCK:
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            pattern = re.compile(
+                rf"^##[ \t]+{re.escape(title_text)}[ \t]*$.*?(?=^##[ \t]|\Z)",
+                re.MULTILINE | re.DOTALL,
+            )
+            if pattern.search(text):
+                text = pattern.sub(block + "\n\n", text, count=1)
+                action = "updated"
+            else:
+                text = text.rstrip() + "\n\n" + block + "\n"
+                action = "created"
         else:
-            text = text.rstrip() + "\n\n" + block + "\n"
+            text = block + "\n"
             action = "created"
-    else:
-        text = block + "\n"
-        action = "created"
 
-    path.write_text(text, encoding="utf-8")
+        # 临时文件 + 原子替换，避免写一半被读到
+        tmp = path.with_suffix(".md.tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
     return {"scope": name, "title": title_text, "action": action, "path": str(path)}

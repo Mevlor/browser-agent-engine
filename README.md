@@ -86,7 +86,7 @@ Browser Agent Engine/
 │   └── icon.png
 ├── config/
 │   ├── settings.json                   # 系统配置
-│   └── profiles.json                   # Profile 初始种子（仅数据库为空时导入）
+│   └── profiles.json                   # Profile 初始种子（仅数据库为空时导入；已有数据库不会被覆盖，端口改动需手动迁移）
 ├── scripts/
 │   ├── start.py                        # 启动指定 Profile
 │   ├── stop.py                         # 关闭指定 Profile
@@ -126,7 +126,7 @@ python scripts/start.py --list
 # 2. 按需启动一个 Profile，并打开页面
 python scripts/start.py account_a --url https://example.com
 
-# 3. 再启动第二个（端口 9223、独立目录）
+# 3. 再启动第二个（端口 29323、独立目录）
 python scripts/start.py account_b
 
 # 4. 关闭（只关进程，不删用户数据目录）
@@ -638,7 +638,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 220 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 27 + api 53 + inspection 6 + failure 21 + editing 16 + paths 28 + knowledge 6） |
+| 单元测试 | 223 passed（config 6 + profiles 24 + executor 9 + workflows 24 + scheduler 30 + api 53 + inspection 6 + failure 21 + editing 16 + paths 28 + knowledge 7） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 33 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

@@ -268,6 +268,49 @@ def test_global_concurrency_limit(demo_workflow, build_env, pm) -> None:
     assert _terminal(env, a.id) and _terminal(env, b.id)
 
 
+def test_pause_requeues_task_waiting_for_slot(demo_workflow, build_env, pm) -> None:
+    """暂停发生在「已出队、等并发许可」阶段：任务必须回队，不得照跑。"""
+    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_b", 9702)
+    env = build_env(max_concurrent=1)
+
+    # 先让 holder 稳稳占住唯一的并发许可，再投 waiter，保证它卡在 _acquire_slot
+    holder = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.8})
+    wait_for(lambda: env.tm.get_task(holder.id).status == TaskStatus.RUNNING, timeout=3)
+    waiter = env.scheduler.submit("account_b", "demo/sleep", {"seconds": 0.1})
+    wait_for(lambda: waiter.id in env.scheduler._inflight_ids, timeout=3)
+
+    env.scheduler.pause()
+    wait_for(lambda: _terminal(env, holder.id), timeout=5)
+    time.sleep(0.5)  # 给 waiter 冲过线的机会；它不该跑
+    assert env.tm.get_task(waiter.id).status == TaskStatus.QUEUED, "暂停后已出队任务被误执行"
+    assert waiter.id in list(env.scheduler._queues.get("account_b", [])), "任务没有放回队列"
+
+    env.scheduler.resume()
+    wait_for(lambda: _terminal(env, waiter.id), timeout=5)
+    assert env.tm.get_task(waiter.id).status == TaskStatus.SUCCESS
+
+
+def test_clear_queue_cancels_dequeued_task(demo_workflow, build_env, pm) -> None:
+    """清队列必须覆盖已出队、尚未开跑的任务，不能只扫 _queues。"""
+    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_b", 9702)
+    env = build_env(max_concurrent=1)
+
+    holder = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.8})
+    wait_for(lambda: env.tm.get_task(holder.id).status == TaskStatus.RUNNING, timeout=3)
+    waiter = env.scheduler.submit("account_b", "demo/sleep", {"seconds": 0.1})
+    wait_for(lambda: waiter.id in env.scheduler._inflight_ids, timeout=3)
+
+    cleared = env.scheduler.clear_queue()
+    assert waiter.id in cleared["task_ids"], "已出队未开跑的任务没被清掉"
+
+    wait_for(lambda: _terminal(env, holder.id), timeout=5)
+    time.sleep(0.4)
+    assert env.tm.get_task(waiter.id).status == TaskStatus.CANCELLED
+    assert env.tm.get_task(holder.id).status == TaskStatus.SUCCESS  # 运行中的不受影响
+
+
 # ---------------------------- 取消与超时 ----------------------------
 def test_cancel_queued_task(demo_workflow, build_env, pm) -> None:
     make_profile(pm, "account_a", 9701)

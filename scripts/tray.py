@@ -72,6 +72,7 @@ def make_icon(state: str) -> Any:
 class EngineTray:
     def __init__(self) -> None:
         self.proc: subprocess.Popen | None = None
+        self.external = False  # 端口上的服务不是本托盘拉起的，停止/重启都管不了
         self.state = "stopped"
         import pystray
 
@@ -100,8 +101,13 @@ class EngineTray:
 
     def start_server(self) -> None:
         if self._health():
-            self._set_state("running", f"Browser Agent Engine（运行中 {_base_url()}）")
+            if self.proc is None or self.proc.poll() is not None:
+                self.external = True
+                self._set_state("running", f"Browser Agent Engine（外部启动 {_base_url()}，托盘无法停止）")
+            else:
+                self._set_state("running", f"Browser Agent Engine（运行中 {_base_url()}）")
             return
+        self.external = False
         if self.proc is not None and self.proc.poll() is None:
             return
         self._set_state("starting", "Browser Agent Engine（启动中）")
@@ -123,13 +129,28 @@ class EngineTray:
 
     def stop_server(self) -> None:
         proc = self.proc
+        if proc is None or proc.poll() is not None:
+            # 没有本托盘启动的进程：可能是外部启动的服务，不能冒充已停止
+            if self._health():
+                _log("服务由外部启动，托盘无法停止")
+                try:
+                    self.icon.notify(
+                        "服务由外部启动，托盘无法停止；请在启动它的终端或工具里关闭", "Browser Agent Engine"
+                    )
+                except Exception:
+                    pass
+                self._set_state("running", f"Browser Agent Engine（外部启动 {_base_url()}，托盘无法停止）")
+                return
+            self.external = False
+            self._set_state("stopped", "Browser Agent Engine（未启动）")
+            return
         self.proc = None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=15)
-            except Exception:
-                proc.kill()
+        proc.terminate()
+        try:
+            proc.wait(timeout=15)
+        except Exception:
+            proc.kill()
+        self.external = False
         self._set_state("stopped", "Browser Agent Engine（未启动）")
 
     def _health(self) -> bool:

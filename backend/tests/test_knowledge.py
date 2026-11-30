@@ -66,3 +66,21 @@ def test_underscore_and_readme_not_searched(tmp_path: Path) -> None:
     (tmp_path / "_example.md").write_text("## 假数据\n不要检索我", encoding="utf-8")
     assert knowledge.list_entries(tmp_path) == []
     assert knowledge.search(tmp_path, "检索") == []
+
+
+def test_remember_concurrent_writes_are_not_lost(tmp_path: Path) -> None:
+    """多个 MCP 会话同时 remember 同一个 scope，不能互相覆盖。"""
+    import threading
+
+    def write(index: int) -> None:
+        knowledge.remember(tmp_path, "concurrent", f"条目 {index} 的内容", title=f"条目{index}")
+
+    threads = [threading.Thread(target=write, args=(i,)) for i in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    entries = knowledge.list_entries(tmp_path)
+    assert len(entries) == 8, "并发写入丢条目"
+    assert {entry["title"] for entry in entries} == {f"条目{i}" for i in range(8)}
