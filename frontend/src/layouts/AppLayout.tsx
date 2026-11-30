@@ -108,7 +108,9 @@ export default function AppLayout() {
           </Space>
         </Header>
         <Content style={{ padding: 24, background: '#f5f5f5' }}>
-          <Outlet />
+          <div style={{ width: '100%', maxWidth: 1400, margin: '0 auto' }}>
+            <Outlet />
+          </div>
         </Content>
       </Layout>
     </Layout>

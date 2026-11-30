@@ -125,7 +125,7 @@ export default function Settings() {
   };
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%', maxWidth: 980 }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       {lastResult && (
         <Alert
           type="success"
