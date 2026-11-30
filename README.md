@@ -22,11 +22,24 @@
 | 操作系统 | Windows 11 (win32) |
 | Python | 3.13.14（要求 3.11+） |
 | Chrome | 158.0.8127.89，安装于 `C:\Program Files\Google\Chrome\Application\chrome.exe` |
+| Node.js | 20+（仅构建前端需要，运行期不需要） |
 | DrissionPage | 4.1.1.4 |
 
 Chrome 路径按「配置 → `CHROME_PATH` 环境变量 → 系统默认安装位置 → PATH」顺序自动查找，找不到时在 `config/settings.json` 的 `browser.executable_path` 显式指定。
 
 ## 三、安装
+
+**一键安装（推荐）**：克隆后双击仓库根目录的 `setup.bat`，自动完成虚拟环境创建、Python 依赖安装与前端构建（首次约几分钟）。命令行等价：
+
+```bash
+python scripts/setup.py                  # 全量安装
+python scripts/setup.py --skip-frontend  # 只装 Python 依赖
+```
+
+依赖要求：Python 3.11+；前端构建需要 Node.js——缺失时脚本会跳过并提示，装好后重跑 `setup.bat` 即可补上。
+
+<details>
+<summary>手动安装（逐步执行，便于排错）</summary>
 
 ```bash
 git clone https://github.com/Mevlor/browser-agent-engine.git
@@ -34,8 +47,12 @@ cd browser-agent-engine
 
 python -m venv .venv
 .venv\Scripts\activate          # PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -U pip    # 旧 pip 在中文 Windows 上会读崩 requirements.txt
 pip install -r backend/requirements.txt
+
+cd frontend && npm install && npm run build && cd ..
 ```
+</details>
 
 ## 四、目录结构（当前实际）
 
@@ -143,7 +160,7 @@ python scripts/demo_phase2.py          # 阶段二：Workflow 清单、参数校
 python scripts/demo_phase2.py --keep   # 保留浏览器便于人工查看
 python scripts/demo_phase3.py          # 阶段三：排队、并发、超时、取消
 
-# 构建前端（首次需要，约 1 分钟）
+# 构建前端（首次需要，约 1 分钟；已用 setup.bat 一键安装则跳过）
 cd frontend && npm install && npm run build && cd ..
 
 # 启动 HTTP 服务（REST + MCP + 管理后台 同端口）
