@@ -67,3 +67,12 @@ def test_save_roundtrip(tmp_path: Path) -> None:
     reloaded = load_settings(cfg)
     assert reloaded.server.port == 8200
     assert "config_path" not in json.loads(cfg.read_text(encoding="utf-8"))
+
+
+def test_services_config_roundtrip(tmp_path: Path) -> None:
+    cfg = tmp_path / "settings.json"
+    settings = Settings()
+    settings.services = {"captcha": "http://127.0.0.1:9900"}
+    save_settings(settings, cfg)
+    reloaded = load_settings(cfg)
+    assert reloaded.services == {"captcha": "http://127.0.0.1:9900"}

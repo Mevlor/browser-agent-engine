@@ -121,7 +121,7 @@ class WorkflowRegistry:
         self._entries: dict[tuple[str, str], _Entry] = {}
         self._enabled: dict[tuple[str, str], bool] = {}
         self._errors: list[str] = []
-        self._module_cache: dict[tuple[str, int, int], ModuleType] = {}
+        self._module_cache: dict[tuple[str, int, int, int], ModuleType] = {}
         self._models: dict[tuple[str, str], type[BaseModel]] = {}
         self._scan_signature: tuple = ()
         self._last_signature_check = 0.0
@@ -148,16 +148,17 @@ class WorkflowRegistry:
             return result
 
     def _manifest_files(self) -> list[Path]:
-        """所有 Workflow 的 manifest；跳过 `.history`/`.staging` 等点目录。
+        """所有 Workflow 的 manifest；跳过 `.history`/`.staging` 等点目录和 `_lib` 等下划线目录。
 
-        编辑快照里同样保存了 manifest.json，不跳过会被当成重复版本扫进来。
+        编辑快照里同样保存了 manifest.json，不跳过会被当成重复版本扫进来；
+        下划线目录是公共步骤库（`_lib/`），不是 Workflow。
         """
         if not self.root.is_dir():
             return []
         result: list[Path] = []
         for path in sorted(self.root.rglob("manifest.json")):
             relative = path.relative_to(self.root)
-            if any(part.startswith(".") for part in relative.parts):
+            if any(part.startswith((".", "_")) for part in relative.parts):
                 continue
             result.append(path)
         return result
@@ -455,11 +456,13 @@ class WorkflowRegistry:
             raise WorkflowLoadError(manifest.id, f"入口文件不存在: {manifest.entry}")
 
         # 缓存键包含「入口 mtime + 目录内所有 .py 的最大 mtime」，
-        # 这样只改同目录的 helper 模块也会触发重新导入。
+        # 这样只改同目录的 helper 模块也会触发重新导入；
+        # _lib 公共库的 mtime 也参与——改公共库时引用它的 Workflow 一起重载。
         cache_key = (
             str(entry_path),
             entry_path.stat().st_mtime_ns,
             _dir_signature(entry_path.parent),
+            _dir_signature(self.root / "_lib"),
         )
         module = self._module_cache.get(cache_key)
         if module is None:
@@ -474,8 +477,10 @@ class WorkflowRegistry:
 
     def _import_module(self, workflow_id: str, entry_path: Path) -> ModuleType:
         directory = str(entry_path.parent)
-        # 同目录辅助模块也参与热加载，且不同 Workflow 的同名 helper 不能互相污染
+        # 同目录辅助模块也参与热加载，且不同 Workflow 的同名 helper 不能互相污染；
+        # _lib 公共库同理，清掉缓存保证改动后拿到新代码
         self._drop_workflow_modules(directory)
+        self._drop_lib_modules()
 
         module_name = "ba_workflow_" + hashlib.md5(str(entry_path).encode("utf-8")).hexdigest()[:12]
         spec = importlib.util.spec_from_file_location(module_name, entry_path)
@@ -484,18 +489,22 @@ class WorkflowRegistry:
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
 
-        # 允许 Workflow 目录内的同目录辅助模块互相 import
+        # 允许 Workflow 目录内的同目录辅助模块互相 import；
+        # 仓库根临时进路径，支持 `from _lib.xxx import yyy` 公共步骤库。
+        # 两者都在加载后移除，不污染全局路径。
         sys.path.insert(0, directory)
+        sys.path.insert(1, str(self.root))
         try:
             spec.loader.exec_module(module)
         except Exception as exc:
             sys.modules.pop(module_name, None)
             raise WorkflowLoadError(workflow_id, f"导入失败: {type(exc).__name__}: {exc}") from exc
         finally:
-            try:
-                sys.path.remove(directory)
-            except ValueError:
-                pass
+            for candidate in (str(self.root), directory):
+                try:
+                    sys.path.remove(candidate)
+                except ValueError:
+                    pass
         return module
 
     def _drop_workflow_modules(self, directory: str) -> None:
@@ -520,4 +529,10 @@ class WorkflowRegistry:
             except (OSError, ValueError):
                 continue
             if path.startswith(target + os.sep):
+                sys.modules.pop(name, None)
+
+    def _drop_lib_modules(self) -> None:
+        """清理 `_lib` 公共步骤库的模块缓存，改动后重新导入才能拿到新代码。"""
+        for name in list(sys.modules):
+            if name == "_lib" or name.startswith("_lib."):
                 sys.modules.pop(name, None)

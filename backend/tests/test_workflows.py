@@ -230,6 +230,72 @@ def test_dynamic_load_supports_sibling_module(tmp_settings, registry) -> None:
     assert all("ecommerce/helper" not in p for p in sys.path if p)
 
 
+# ---------------------------- _lib 公共步骤库 ----------------------------
+def test_lib_shared_module_is_importable(tmp_settings, registry) -> None:
+    root = tmp_settings.workflows_dir
+    lib = root / "_lib"
+    lib.mkdir(parents=True)
+    (lib / "greet.py").write_text("def shout():\n    return 'hi'\n", encoding="utf-8")
+    directory = make_workflow(root, "demo/uses_lib", workflow_id="demo/uses_lib")
+    (directory / "workflow.py").write_text(
+        "from _lib.greet import shout\n\n"
+        "def execute(tab, params, context):\n"
+        "    return {'success': True, 'v': shout()}\n",
+        encoding="utf-8",
+    )
+
+    registry.scan_workflows()
+    runnable = registry.resolve_runnable("demo/uses_lib")
+    assert runnable.callable(None, {}, None)["v"] == "hi"
+
+    import sys
+
+    # 隔离约定不变：workflow 目录与仓库根都不留在 sys.path
+    assert all(str(root) != p for p in sys.path)
+    assert all("demo/uses_lib" not in p for p in sys.path if p)
+
+
+def test_lib_dir_is_not_registered_as_workflow(tmp_settings, registry) -> None:
+    root = tmp_settings.workflows_dir
+    lib = root / "_lib"
+    lib.mkdir(parents=True)
+    (lib / "greet.py").write_text("X = 1\n", encoding="utf-8")
+    (lib / "manifest.json").write_text("{}", encoding="utf-8")  # 误放也不注册
+    make_workflow(root, "demo/only", workflow_id="demo/only")
+
+    registry.scan_workflows()
+    assert [item.id for item in registry.list_workflows()] == ["demo/only"]
+
+
+def test_lib_module_change_reloads_dependent_workflows(tmp_settings, pm) -> None:
+    import os
+    import time
+
+    root = tmp_settings.workflows_dir
+    lib = root / "_lib"
+    lib.mkdir(parents=True)
+    greet = lib / "greet.py"
+    greet.write_text("def shout():\n    return 'v1'\n", encoding="utf-8")
+    directory = make_workflow(root, "demo/lib_hot", workflow_id="demo/lib_hot")
+    (directory / "workflow.py").write_text(
+        "from _lib.greet import shout\n\n"
+        "def execute(tab, params, context):\n"
+        "    return {'success': True, 'v': shout()}\n",
+        encoding="utf-8",
+    )
+    registry = WorkflowRegistry(tmp_settings)
+    executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
+    make_profile(pm, "account_a", 9701)
+
+    assert executor.execute("account_a", "demo/lib_hot", {})["v"] == "v1"
+
+    greet.write_text("def shout():\n    return 'v2'\n", encoding="utf-8")
+    future = time.time() + 2
+    os.utime(greet, (future, future))
+
+    assert executor.execute("account_a", "demo/lib_hot", {})["v"] == "v2"
+
+
 def test_load_error_for_broken_syntax(tmp_settings, registry) -> None:
     root = tmp_settings.workflows_dir
     make_workflow(root, "ecommerce/broken", code="def execute(:\n    pass\n")

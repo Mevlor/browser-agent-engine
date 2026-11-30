@@ -98,6 +98,8 @@ class Settings(BaseModel):
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
     storage: StorageSettings = Field(default_factory=StorageSettings)
     workflow: WorkflowSettings = Field(default_factory=WorkflowSettings)
+    #: 外部服务地址（如验证码后台）：名称 -> URL。属于环境配置，不走任务参数
+    services: dict[str, str] = Field(default_factory=dict)
     config_path: Path | None = Field(default=None, exclude=True)
 
     # ---- 解析后的绝对路径 ----

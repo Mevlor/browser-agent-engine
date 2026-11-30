@@ -118,7 +118,31 @@ tab.get_screenshot(path=...)
 - 提交时可覆盖 manifest 的值
 - 被取消时 `check_cancelled()` 抛异常，**不要吞掉**，让它冒泡
 
-## 8. 最小可用示例
+## 8. 公共步骤库（`_lib`）
+
+多个 Workflow 会用到的公共代码（弹窗处理、验证码客户端、表格解析……）放
+`workflows/_lib/` 目录，按模块组织。下划线开头的目录不是 Workflow，注册表会跳过。
+
+```text
+workflows/
+├── _lib/
+│   ├── popups.py     # 例：dismiss(tab) 关闭页面弹窗
+│   └── captcha.py    # 例：solve(image_bytes) 调验证码后台
+└── ecommerce/export_orders/workflow.py
+```
+
+规则：
+
+- Workflow 里在**模块顶部**导入：`from _lib.popups import dismiss`（执行中途的惰性导入不生效）
+- 同一动作的站点差异也收进 `_lib`（如 `_lib/sites/jd.py`），Workflow 只做编排骨架，
+  不要在每个 Workflow 里复制同一段逻辑
+- 外部服务地址（验证码后台等）写 `config/settings.json` 的 `services` 节
+  （`{"captcha": "http://127.0.0.1:9900"}`），库代码用 `load_settings()` 读取，
+  **不要**做成任务参数——它是环境配置不是任务输入
+- 改 `_lib` 后引用它的 Workflow 自动重载，无需重启；但 `_lib` 的变更不在
+  Workflow 快照/回滚范围内，需要版本追溯时提交 git
+
+## 9. 最小可用示例
 
 ```python
 from pathlib import Path
@@ -140,7 +164,7 @@ def execute(tab, params, context):
     return {"success": True, "message": f"共 {len(rows)} 行", "data": {"count": len(rows)}}
 ```
 
-## 9. 安全边界
+## 10. 安全边界
 
 - Workflow 是本地可信 Python 代码，不要引入来源不明的脚本
 - 不要操作 Profile / 浏览器生命周期（启动、关闭、换端口都不允许）
