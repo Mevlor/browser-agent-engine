@@ -1,0 +1,150 @@
+import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
+import { useCallback, useEffect, useState } from 'react';
+
+import { api, extractError } from '../../api/client';
+import type { LibModuleMeta } from '../../types';
+import { formatTime } from '../../utils/format';
+
+/** _lib 公共步骤库管理：跨 Workflow 复用的代码模块（AI 经 MCP 读写，人在这里管理）。 */
+export default function LibModules() {
+  const { message } = AntdApp.useApp();
+  const [items, setItems] = useState<LibModuleMeta[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [source, setSource] = useState('');
+  const [isNew, setIsNew] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setItems(await api.listLibModules());
+    } catch (error) {
+      message.error(extractError(error));
+    } finally {
+      setLoading(false);
+    }
+  }, [message]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const openNew = () => {
+    setIsNew(true);
+    setName('');
+    setSource('"""公共步骤：说明用途与用法。"""\n\n\ndef helper():\n    ...\n');
+    setEditorOpen(true);
+  };
+
+  const openEdit = async (record: LibModuleMeta) => {
+    try {
+      const module = await api.getLibModule(record.name);
+      setIsNew(false);
+      setName(module.name);
+      setSource(module.source);
+      setEditorOpen(true);
+    } catch (error) {
+      message.error(extractError(error));
+    }
+  };
+
+  const save = async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      message.warning('请填写模块名');
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.writeLibModule(trimmed, source);
+      message.success('已保存，引用它的 Workflow 自动热重载');
+      setEditorOpen(false);
+      void refresh();
+    } catch (error) {
+      message.error(extractError(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: ColumnsType<LibModuleMeta> = [
+    {
+      title: '模块',
+      dataIndex: 'name',
+      render: (value: string) => <Tag>_lib/{value}</Tag>,
+    },
+    {
+      title: '大小',
+      dataIndex: 'size',
+      width: 90,
+      render: (value: number) => `${Math.max(1, Math.round(value / 1024))} KB`,
+    },
+    {
+      title: '更新时间',
+      dataIndex: 'updated_at',
+      width: 170,
+      render: (value: string | null) => (value ? formatTime(value) : '-'),
+    },
+    {
+      title: '操作',
+      width: 130,
+      render: (_, record) => (
+        <Button size="small" type="link" onClick={() => openEdit(record)}>
+          查看 / 编辑
+        </Button>
+      ),
+    },
+  ];
+
+  return (
+    <Card
+      size="small"
+      bordered={false}
+      title={`公共步骤库（_lib，${items.length} 个模块）`}
+      extra={
+        <Button size="small" type="primary" onClick={openNew}>
+          新建模块
+        </Button>
+      }
+    >
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 12 }}
+        message="跨 Workflow 复用的代码放这里，Workflow 里用 from _lib.模块名 import 函数 引用"
+        description="弹窗处理、验证码客户端、站点适配等公共逻辑只写一份；保存后引用它的 Workflow 自动热重载。"
+      />
+      <Table rowKey="name" columns={columns} dataSource={items} loading={loading} pagination={false} />
+      <Modal
+        title={isNew ? '新建公共库模块' : `编辑：_lib/${name}`}
+        open={editorOpen}
+        onCancel={() => setEditorOpen(false)}
+        onOk={save}
+        okText="保存"
+        confirmLoading={saving}
+        width={760}
+        destroyOnHidden
+      >
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          {isNew && (
+            <Input
+              value={name}
+              addonBefore="_lib/"
+              placeholder="模块名，如 popups.py 或 sites/jd.py"
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
+          <Input.TextArea
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+            rows={18}
+            style={{ fontFamily: 'Consolas, monospace', fontSize: 12 }}
+          />
+        </Space>
+      </Modal>
+    </Card>
+  );
+}

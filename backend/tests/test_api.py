@@ -110,6 +110,44 @@ def test_unknown_api_path_returns_json_404_without_frontend_build(tmp_settings, 
         assert body["error"]["message"]
 
 
+def test_lib_modules_api_roundtrip(client) -> None:
+    """公共库 REST 通道：列表/读/写，语法错误拒绝。"""
+    assert client.get("/api/workflows/lib").json()["items"] == []
+
+    resp = client.put(
+        "/api/workflows/lib/module",
+        json={"name": "popups.py", "source": "def dismiss(tab):\n    return 1\n"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["module"]["name"] == "popups.py"
+
+    body = client.get("/api/workflows/lib/module", params={"name": "popups.py"}).json()["module"]
+    assert body["source"].startswith("def dismiss")
+    assert client.get("/api/workflows/lib").json()["items"][0]["name"] == "popups.py"
+
+    resp = client.put(
+        "/api/workflows/lib/module",
+        json={"name": "bad.py", "source": "def broken(:\n"},
+    )
+    assert resp.status_code == 400
+    assert "语法错误" in resp.json()["error"]["message"]
+
+
+def test_lib_write_respects_ai_gate(tmp_settings, fake_factory) -> None:
+    """AI（MCP）写公共库受 write_enabled 门禁；管理后台通道不受。"""
+    from app.core.engine import BrowserAgentEngine
+    from app.utils.errors import WorkflowWriteDisabled
+
+    engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
+    try:
+        engine.settings.workflow.write_enabled = False
+        with pytest.raises(WorkflowWriteDisabled):
+            engine.write_lib_module("x.py", "A = 1\n")
+        engine.write_lib_module("x.py", "A = 1\n", check_write_enabled=False)
+    finally:
+        engine.shutdown()
+
+
 def test_settings_get_and_update(client) -> None:
     current = client.get("/api/system/settings").json()["settings"]
     assert current["scheduler"]["max_concurrent_profiles"] == 3

@@ -57,6 +57,31 @@ def rescan_workflows(engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
     return {"success": True, "total": len(items), "items": items}
 
 
+class LibModuleWrite(BaseModel):
+    name: str
+    source: str
+
+
+@router.get("/lib")
+def list_lib_modules(engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
+    """公共步骤库模块清单（名称/大小/修改时间）。"""
+    return {"success": True, "items": engine.list_lib_modules()}
+
+
+@router.get("/lib/module")
+def get_lib_module(name: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
+    return {"success": True, "module": engine.get_lib_module(name)}
+
+
+@router.put("/lib/module")
+def write_lib_module(
+    payload: LibModuleWrite, engine: BrowserAgentEngine = Depends(get_engine)
+) -> dict:
+    """管理后台是人操作，不检查 AI 写权限开关（MCP 侧才检查）。"""
+    module = engine.write_lib_module(payload.name, payload.source, check_write_enabled=False)
+    return {"success": True, "module": module}
+
+
 @router.get("/export")
 def export_workflow(
     workflow_id: str, version: str | None = None, engine: BrowserAgentEngine = Depends(get_engine)

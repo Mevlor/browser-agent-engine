@@ -5,6 +5,7 @@ import type {
   Artifact,
   CredentialImportPreview,
   CredentialMeta,
+  LibModuleMeta,
   Metrics,
   Profile,
   SystemStatus,
@@ -144,4 +145,11 @@ export const api = {
     overwrite: boolean,
   ): Promise<{ imported: string[]; skipped: string[] }> =>
     (await http.post('/credentials/import/confirm', { import_id: importId, overwrite })).data,
+
+  // ---- _lib 公共步骤库 ----
+  listLibModules: async (): Promise<LibModuleMeta[]> => (await http.get('/workflows/lib')).data.items,
+  getLibModule: async (name: string): Promise<{ name: string; source: string }> =>
+    (await http.get('/workflows/lib/module', { params: { name } })).data.module,
+  writeLibModule: async (name: string, source: string): Promise<{ name: string; size: number }> =>
+    (await http.put('/workflows/lib/module', { name, source })).data.module,
 };

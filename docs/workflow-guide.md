@@ -141,6 +141,8 @@ workflows/
   **不要**做成任务参数——它是环境配置不是任务输入
 - 改 `_lib` 后引用它的 Workflow 自动重载，无需重启；但 `_lib` 的变更不在
   Workflow 快照/回滚范围内，需要版本追溯时提交 git
+- AI 可通过 MCP 工具 `list_lib_modules` / `get_lib_module` / `write_lib_module`
+  读写公共库（写受 workflow 写权限开关约束）；管理后台「Workflow 管理 → 公共库」也可管理
 
 ### 凭据（账号密码、API key、cookie……）
 

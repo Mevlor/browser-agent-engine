@@ -217,3 +217,9 @@ export interface CredentialImportPreview {
   rows: CredentialImportRow[];
   total: number;
 }
+
+export interface LibModuleMeta {
+  name: string;
+  size: number;
+  updated_at: string | null;
+}

@@ -614,6 +614,73 @@ class BrowserAgentEngine:
                 "validation": {"valid": True, "errors": []},
             }
 
+    # ---------------------------- _lib 公共步骤库 ----------------------------
+    def _lib_root(self) -> Path:
+        return Path(self.registry.root) / "_lib"
+
+    @staticmethod
+    def _check_lib_name(name: str) -> str:
+        cleaned = (name or "").strip().replace("\\", "/")
+        if not cleaned or not cleaned.endswith(".py"):
+            raise WorkflowWriteError("模块名必须以 .py 结尾，如 popups.py 或 sites/jd.py")
+        parts = cleaned.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise WorkflowWriteError(f"模块名非法: {name}")
+        return cleaned
+
+    def list_lib_modules(self) -> list[dict[str, Any]]:
+        """公共库模块清单（名称 + 大小 + 修改时间）。"""
+        root = self._lib_root()
+        items: list[dict[str, Any]] = []
+        if not root.is_dir():
+            return items
+        for path in sorted(root.rglob("*.py")):
+            stat = path.stat()
+            items.append(
+                {
+                    "name": path.relative_to(root).as_posix(),
+                    "size": stat.st_size,
+                    "updated_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                }
+            )
+        return items
+
+    def get_lib_module(self, name: str) -> dict[str, Any]:
+        """读取公共库模块源码。"""
+        rel = self._check_lib_name(name)
+        path = self._lib_root() / rel
+        if not path.is_file() or not is_within(path.resolve(), self._lib_root().resolve()):
+            raise WorkflowWriteError(f"模块不存在: {name}")
+        return {"name": rel, "source": path.read_text(encoding="utf-8", errors="replace")}
+
+    def write_lib_module(
+        self, name: str, source: str, *, check_write_enabled: bool = True
+    ) -> dict[str, Any]:
+        """创建/更新公共库模块。语法校验 + 原子写；改动由指纹机制自动热重载。
+
+        check_write_enabled：MCP（AI）写入受 workflow.write_enabled 门禁；
+        管理后台是人操作，不检查。
+        """
+        with self._workflow_write_lock:
+            if check_write_enabled:
+                self._ensure_write_enabled()
+            rel = self._check_lib_name(name)
+            text = source or ""
+            if not text.strip():
+                raise WorkflowWriteError("源码不能为空")
+            try:
+                compile(text, rel, "exec")
+            except SyntaxError as exc:
+                raise WorkflowWriteError(f"代码语法错误（第 {exc.lineno} 行）: {exc.msg}") from exc
+            root = self._lib_root()
+            path = root / rel
+            if not is_within(path.resolve() if path.exists() else path, root.resolve()):
+                raise WorkflowWriteError(f"模块名非法: {name}")
+            ensure_dir(path.parent)
+            write_atomic(path, text)
+            self._log.info(f"公共库模块已写入: {rel}")
+            return {"name": rel, "size": len(text.encode("utf-8"))}
+
     # ---------------------------- Task ----------------------------
     def submit_task(
         self,

@@ -291,6 +291,37 @@ def rollback_workflow(workflow_id: str, snapshot: str) -> dict[str, Any]:
 
 
 @mcp_server.tool()
+def list_lib_modules() -> list[dict[str, Any]]:
+    """列出公共步骤库（workflows/_lib/）的模块。
+
+    多个 Workflow 会用到的公共代码（弹窗处理、验证码客户端、站点适配……）放这里，
+    Workflow 里用 `from _lib.模块名 import 函数` 引用。
+    """
+    return get_engine_ref().list_lib_modules()
+
+
+@mcp_server.tool()
+def get_lib_module(
+    name: Annotated[str, Field(description="模块名，形如 popups.py 或 sites/jd.py")],
+) -> dict[str, Any]:
+    """读取公共库模块的源码。"""
+    return get_engine_ref().get_lib_module(name)
+
+
+@mcp_server.tool()
+def write_lib_module(
+    name: Annotated[str, Field(description="模块名，形如 popups.py 或 sites/jd.py")],
+    source: Annotated[str, Field(description="完整 Python 源码")],
+) -> dict[str, Any]:
+    """创建/更新公共库模块（受 workflow 写权限开关约束）。
+
+    语法校验后原子写入，改动即时热重载引用它的 Workflow。
+    公共逻辑只写一份放这里，不要在每个 Workflow 里复制。
+    """
+    return get_engine_ref().write_lib_module(name, source)
+
+
+@mcp_server.tool()
 def export_workflow_archive(
     workflow_id: Annotated[str, Field(description="要导出的 Workflow ID")],
     version: Annotated[
