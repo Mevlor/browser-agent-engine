@@ -7,8 +7,9 @@ import { api, extractError } from '../../api/client';
 import { NameId } from '../../components/NameId';
 import { TaskStatusTag } from '../../components/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
-import type { Metrics, WorkflowMetrics, SystemStatus, Task } from '../../types';
+import type { Metrics, WorkflowMetrics, SystemStatus, Task, TaskStatus } from '../../types';
 import { formatDuration, formatTime } from '../../utils/format';
+import { errorTypeLabel, taskStatusLabel } from '../../utils/labels';
 
 const TASK_STATUS_ORDER = ['RUNNING', 'QUEUED', 'PENDING', 'SUCCESS', 'FAILED', 'CANCELLED', 'TIMEOUT'] as const;
 
@@ -68,15 +69,15 @@ const metricColumns: ColumnsType<WorkflowMetrics> = [
     render: (value: number | null) => (value === null ? '-' : `${(value * 100).toFixed(0)}%`),
   },
   {
-    title: 'P50',
+    title: 'P50 耗时',
     dataIndex: 'p50_seconds',
-    width: 80,
+    width: 90,
     render: (value: number | null) => (value === null ? '-' : `${value}s`),
   },
   {
-    title: 'P95',
+    title: 'P95 耗时',
     dataIndex: 'p95_seconds',
-    width: 80,
+    width: 90,
     render: (value: number | null) => (value === null ? '-' : `${value}s`),
   },
 ];
@@ -130,7 +131,7 @@ export default function Dashboard() {
         <Alert
           type="warning"
           showIcon
-          message={`${errorProfiles.length} 个 Profile 处于 ERROR：${errorProfiles
+          message={`${errorProfiles.length} 个 Profile 处于错误状态：${errorProfiles
             .map((p) => (p.name ? `${p.name} (${p.id})` : p.id))
             .join(', ')}`}
           action={<Link to="/profiles">去处理</Link>}
@@ -181,7 +182,7 @@ export default function Dashboard() {
             <Space wrap size={[8, 8]}>
               {TASK_STATUS_ORDER.map((key) => (
                 <Tag key={key} color={key === 'RUNNING' ? 'processing' : undefined}>
-                  {key} {taskCounts?.[key] ?? 0}
+                  {taskStatusLabel(key as TaskStatus)} {taskCounts?.[key] ?? 0}
                 </Tag>
               ))}
             </Space>
@@ -207,8 +208,8 @@ export default function Dashboard() {
                 失败 Top:
               </Typography.Text>
               {metrics.errors.map((item) => (
-                <Tag key={item.error_type} color="red">
-                  {item.error_type} {item.count}
+                <Tag key={item.error_type} color="red" title={item.error_type}>
+                  {errorTypeLabel(item.error_type)} {item.count}
                 </Tag>
               ))}
             </Space>

@@ -1,6 +1,7 @@
 import { Tag } from 'antd';
 
 import type { ProfileStatus, TaskStatus } from '../types';
+import { levelLabel, profileStatusLabel, taskStatusLabel } from '../utils/labels';
 
 const PROFILE_COLORS: Record<ProfileStatus, string> = {
   STOPPED: 'default',
@@ -21,16 +22,28 @@ const TASK_COLORS: Record<TaskStatus, string> = {
 };
 
 export function ProfileStatusTag({ status }: { status: ProfileStatus }) {
-  return <Tag color={PROFILE_COLORS[status] ?? 'default'}>{status}</Tag>;
+  return (
+    <Tag color={PROFILE_COLORS[status] ?? 'default'} title={status}>
+      {profileStatusLabel(status)}
+    </Tag>
+  );
 }
 
 export function TaskStatusTag({ status }: { status: TaskStatus }) {
-  return <Tag color={TASK_COLORS[status] ?? 'default'}>{status}</Tag>;
+  return (
+    <Tag color={TASK_COLORS[status] ?? 'default'} title={status}>
+      {taskStatusLabel(status)}
+    </Tag>
+  );
 }
 
 export function LevelTag({ level }: { level: string }) {
   const color = level === 'ERROR' ? 'error' : level === 'WARNING' ? 'warning' : 'default';
-  return <Tag color={color}>{level}</Tag>;
+  return (
+    <Tag color={color} title={level}>
+      {levelLabel(level)}
+    </Tag>
+  );
 }
 
 export const isTerminal = (status: TaskStatus) =>

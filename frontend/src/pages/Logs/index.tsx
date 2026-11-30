@@ -23,6 +23,7 @@ import { isTerminal, LevelTag, TaskStatusTag } from '../../components/StatusTag'
 import { usePolling } from '../../hooks/usePolling';
 import type { Artifact, Task, TaskLog, TaskResult } from '../../types';
 import { formatDuration, formatSize, formatTime } from '../../utils/format';
+import { taskStatusLabel } from '../../utils/labels';
 
 const LOG_COLUMNS: ColumnsType<TaskLog> = [
   { title: '时间', dataIndex: 'created_at', width: 120, render: (value: string) => formatTime(value) },
@@ -109,7 +110,7 @@ export default function Logs() {
                 value: item.id,
                 label: `${item.workflow_name || item.workflow_id} · ${
                   item.profile_name || item.profile_id
-                } · ${item.status} (${item.id})`,
+                } · ${taskStatusLabel(item.status)} (${item.id})`,
               }))}
               onChange={select}
             />

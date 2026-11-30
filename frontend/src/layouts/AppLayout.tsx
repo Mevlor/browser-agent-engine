@@ -15,7 +15,7 @@ import { api } from '../api/client';
 const { Sider, Header, Content } = Layout;
 
 const MENU = [
-  { key: '/', icon: <DashboardOutlined />, label: <Link to="/">Dashboard</Link> },
+  { key: '/', icon: <DashboardOutlined />, label: <Link to="/">总览</Link> },
   { key: '/profiles', icon: <ApiOutlined />, label: <Link to="/profiles">Profile 管理</Link> },
   { key: '/workflows', icon: <ThunderboltOutlined />, label: <Link to="/workflows">Workflow 管理</Link> },
   { key: '/tasks', icon: <PlayCircleOutlined />, label: <Link to="/tasks">Task 任务中心</Link> },
@@ -24,7 +24,7 @@ const MENU = [
 ];
 
 const TITLES: Record<string, string> = {
-  '/': 'Dashboard',
+  '/': '总览',
   '/profiles': 'Profile 管理',
   '/workflows': 'Workflow 管理',
   '/tasks': 'Task 任务中心',

@@ -22,6 +22,7 @@ import { isTerminal, LevelTag, TaskStatusTag } from './StatusTag';
 import { usePolling } from '../hooks/usePolling';
 import type { Artifact, Task, TaskLog, TaskResult } from '../types';
 import { formatDuration, formatSize, formatTime } from '../utils/format';
+import { errorTypeLabel } from '../utils/labels';
 
 const LOG_COLUMNS: ColumnsType<TaskLog> = [
   {
@@ -164,7 +165,9 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                     <Descriptions.Item label="创建">{formatTime(task.created_at)}</Descriptions.Item>
                     <Descriptions.Item label="开始">{formatTime(task.started_at)}</Descriptions.Item>
                     <Descriptions.Item label="结束">{formatTime(task.finished_at)}</Descriptions.Item>
-                    <Descriptions.Item label="错误类型">{task.error_type ?? '-'}</Descriptions.Item>
+                    <Descriptions.Item label="错误类型">
+                      <span title={task.error_type ?? undefined}>{errorTypeLabel(task.error_type)}</span>
+                    </Descriptions.Item>
                   </Descriptions>
 
                   <div>

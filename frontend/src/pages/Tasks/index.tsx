@@ -26,6 +26,7 @@ import TaskDetailDrawer from '../../components/TaskDetailDrawer';
 import { usePolling } from '../../hooks/usePolling';
 import type { ParamSpec, Profile, Task, TaskStatus, WorkflowDetail, WorkflowInfo } from '../../types';
 import { formatDuration, formatTime } from '../../utils/format';
+import { taskStatusLabel } from '../../utils/labels';
 
 const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
   'PENDING',
@@ -35,7 +36,7 @@ const STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
   'FAILED',
   'CANCELLED',
   'TIMEOUT',
-].map((value) => ({ value: value as TaskStatus, label: value }));
+].map((value) => ({ value: value as TaskStatus, label: taskStatusLabel(value as TaskStatus) }));
 
 function paramControl(spec: ParamSpec) {
   if (spec.type === 'boolean') return <Switch />;
