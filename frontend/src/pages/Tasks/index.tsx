@@ -106,10 +106,10 @@ export default function Tasks() {
   usePolling(load, 4000);
 
   useEffect(() => {
-    Promise.all([api.listProfiles({ limit: 500 }), api.listWorkflows()])
-      .then(([profileResult, workflowItems]) => {
+    Promise.all([api.listProfiles({ limit: 500 }), api.listWorkflows({ limit: 500 })])
+      .then(([profileResult, workflowResult]) => {
         setProfiles(profileResult.items);
-        setWorkflows(workflowItems);
+        setWorkflows(workflowResult.items);
       })
       .catch((exc) => message.error(extractError(exc)));
     // eslint-disable-next-line react-hooks/exhaustive-deps

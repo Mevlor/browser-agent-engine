@@ -110,6 +110,29 @@ def test_unknown_api_path_returns_json_404_without_frontend_build(tmp_settings, 
         assert body["error"]["message"]
 
 
+def test_workflow_and_credential_list_pagination(client) -> None:
+    """Workflow/凭据列表分页 + 系统状态明细只带活跃 Profile。"""
+    body = client.get("/api/workflows", params={"limit": 2, "offset": 0}).json()
+    assert body["total"] == 3
+    assert len(body["items"]) == 2
+    body = client.get("/api/workflows", params={"limit": 2, "offset": 2}).json()
+    assert len(body["items"]) == 1
+    assert client.get("/api/workflows", params={"limit": 999}).status_code == 400
+
+    for i in range(3):
+        client.put("/api/credentials", json={"alias": f"pg_c{i}", "fields": {"password": "x"}})
+    body = client.get("/api/credentials", params={"limit": 2, "offset": 0}).json()
+    assert body["total"] == 3
+    assert len(body["items"]) == 2
+
+    for i in range(2):
+        resp = client.post("/api/profiles", json={"id": f"pg_s{i}", "port": 29500 + i})
+        assert resp.status_code == 201
+    status = client.get("/api/system/status").json()
+    assert status["profiles"]["total"] == 2
+    assert status["profiles"]["items"] == [], "STOPPED 的 Profile 不应进系统状态明细"
+
+
 def test_profile_list_pagination(client) -> None:
     """Profile 列表分页：只返回当前页并带 total；参数越界报错。"""
     for i in range(3):

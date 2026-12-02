@@ -41,6 +41,9 @@ const newRow = (name = '', value = ''): FieldRow => ({
 export default function Credentials() {
   const { message } = AntdApp.useApp();
   const [items, setItems] = useState<CredentialMeta[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
 
   // 编辑抽屉
@@ -58,13 +61,15 @@ export default function Credentials() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setItems(await api.listCredentials());
+      const result = await api.listCredentials({ limit: pageSize, offset: (page - 1) * pageSize });
+      setItems(result.items);
+      setTotal(result.total);
     } catch (error) {
       message.error(extractError(error));
     } finally {
       setLoading(false);
     }
-  }, [message]);
+  }, [message, page, pageSize]);
 
   useEffect(() => {
     void refresh();
@@ -224,7 +229,24 @@ export default function Credentials() {
           </Space>
         }
       >
-        <Table rowKey="alias" columns={columns} dataSource={items} loading={loading} pagination={false} />
+        <Table
+          rowKey="alias"
+          columns={columns}
+          dataSource={items}
+          loading={loading}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            pageSizeOptions: [20, 50, 100],
+            showTotal: (count) => `共 ${count} 条凭据`,
+            onChange: (nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            },
+          }}
+        />
       </Card>
 
       <Drawer

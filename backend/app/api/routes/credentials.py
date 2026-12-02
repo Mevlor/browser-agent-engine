@@ -28,9 +28,21 @@ class ImportConfirmRequest(BaseModel):
 
 
 @router.get("")
-def list_credentials(store: CredentialStore = Depends(get_store)) -> dict:
-    """条目元信息（代号 + 字段名），不含任何字段值。"""
-    return {"success": True, "items": store.list_meta()}
+def list_credentials(
+    limit: int | None = None,
+    offset: int = 0,
+    store: CredentialStore = Depends(get_store),
+) -> dict:
+    """条目元信息（代号 + 字段名），不含任何字段值。传 limit 走分页。"""
+    if limit is not None and not (1 <= limit <= 500):
+        raise ValueError("limit 必须在 1-500 之间")
+    if offset < 0:
+        raise ValueError("offset 不能为负")
+    items = store.list_meta()
+    total = len(items)
+    if limit is not None:
+        items = items[max(0, offset) : max(0, offset) + limit]
+    return {"success": True, "items": items, "total": total, "limit": limit, "offset": offset}
 
 
 @router.put("")

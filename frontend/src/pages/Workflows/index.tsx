@@ -36,6 +36,9 @@ const PARAM_COLUMNS: ColumnsType<{ name: string; spec: ParamSpec }> = [
 export default function Workflows() {
   const { message } = AntdApp.useApp();
   const [items, setItems] = useState<WorkflowInfo[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<WorkflowDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -43,7 +46,9 @@ export default function Workflows() {
   const load = async () => {
     setLoading(true);
     try {
-      setItems(await api.listWorkflows());
+      const result = await api.listWorkflows({ limit: pageSize, offset: (page - 1) * pageSize });
+      setItems(result.items);
+      setTotal(result.total);
     } catch (exc) {
       message.error(extractError(exc));
     } finally {
@@ -53,7 +58,8 @@ export default function Workflows() {
 
   useEffect(() => {
     load();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, pageSize]);
 
   const rescan = async () => {
     setLoading(true);
@@ -176,7 +182,18 @@ export default function Workflows() {
           loading={loading}
           columns={columns}
           dataSource={items}
-          pagination={false}
+          pagination={{
+            current: page,
+            pageSize,
+            total,
+            showSizeChanger: true,
+            pageSizeOptions: [20, 50, 100],
+            showTotal: (count) => `共 ${count} 个 Workflow`,
+            onChange: (nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            },
+          }}
           scroll={{ x: 900 }}
           expandable={{
             expandedRowRender: (record) => (

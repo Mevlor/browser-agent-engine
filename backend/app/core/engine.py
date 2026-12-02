@@ -994,15 +994,17 @@ class BrowserAgentEngine:
             status = self.pm.get_profile_status(profile.id)
             if status.status.value == "RUNNING":
                 running_count += 1
-            items.append(
-                {
-                    "id": profile.id,
-                    "name": profile.name,
-                    "port": profile.port,
-                    "status": status.status.value,
-                    "pid": status.pid,
-                }
-            )
+            # 明细只带活跃（非 STOPPED）的：总览只需要计数和异常，不放大载荷
+            if status.status.value != "STOPPED":
+                items.append(
+                    {
+                        "id": profile.id,
+                        "name": profile.name,
+                        "port": profile.port,
+                        "status": status.status.value,
+                        "pid": status.pid,
+                    }
+                )
 
         workflows = self.registry.list_workflows()
         memory = psutil.virtual_memory()

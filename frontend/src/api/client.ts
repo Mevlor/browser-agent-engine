@@ -83,7 +83,14 @@ export const api = {
     (await http.post(`/profiles/${id}/stop`)).data.profile,
 
   // ---- workflows ----
-  listWorkflows: async (): Promise<WorkflowInfo[]> => (await http.get('/workflows')).data.items,
+  listWorkflows: async (params?: {
+    category?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: WorkflowInfo[]; total: number }> => {
+    const data = (await http.get('/workflows', { params })).data;
+    return { items: data.items, total: data.total ?? data.items.length };
+  },
   rescanWorkflows: async (): Promise<WorkflowInfo[]> =>
     (await http.post('/workflows/rescan')).data.items,
   getWorkflow: async (id: string): Promise<WorkflowDetail> =>
@@ -131,7 +138,13 @@ export const api = {
     (await http.get(`/tasks/${id}/screenshots`)).data.items,
 
   // ---- credentials（写值不回显：接口只回代号/字段名） ----
-  listCredentials: async (): Promise<CredentialMeta[]> => (await http.get('/credentials')).data.items,
+  listCredentials: async (params?: {
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: CredentialMeta[]; total: number }> => {
+    const data = (await http.get('/credentials', { params })).data;
+    return { items: data.items, total: data.total ?? data.items.length };
+  },
   upsertCredential: async (payload: {
     alias: string;
     fields: Record<string, string>;

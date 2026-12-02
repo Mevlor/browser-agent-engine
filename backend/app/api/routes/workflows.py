@@ -16,9 +16,21 @@ router = APIRouter(prefix="/api/workflows", tags=["workflow"])
 
 @router.get("")
 def list_workflows(
-    category: str | None = None, engine: BrowserAgentEngine = Depends(get_engine)
+    category: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+    engine: BrowserAgentEngine = Depends(get_engine),
 ) -> dict:
-    return {"success": True, "items": engine.list_workflows(category=category)}
+    """Workflow 列表。传 limit 走分页；不传返回全部（下拉选择等场景用）。"""
+    if limit is not None and not (1 <= limit <= 500):
+        raise ValueError("limit 必须在 1-500 之间")
+    if offset < 0:
+        raise ValueError("offset 不能为负")
+    items = engine.list_workflows(category=category)
+    total = len(items)
+    if limit is not None:
+        items = items[max(0, offset) : max(0, offset) + limit]
+    return {"success": True, "items": items, "total": total, "limit": limit, "offset": offset}
 
 
 # 必须声明在 /{workflow_id:path} 之前，否则会被路径参数吞掉
