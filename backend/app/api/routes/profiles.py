@@ -10,8 +10,18 @@ router = APIRouter(prefix="/api/profiles", tags=["profile"])
 
 
 @router.get("")
-def list_profiles(engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
-    return {"success": True, "items": engine.list_profiles()}
+def list_profiles(
+    limit: int | None = None,
+    offset: int = 0,
+    engine: BrowserAgentEngine = Depends(get_engine),
+) -> dict:
+    """Profile 列表。传 limit 走分页（只探测当前页的状态）；不传返回全部。"""
+    if limit is not None and not (1 <= limit <= 500):
+        raise ValueError("limit 必须在 1-500 之间")
+    if offset < 0:
+        raise ValueError("offset 不能为负")
+    data = engine.list_profiles_page(limit=limit, offset=offset)
+    return {"success": True, "items": data["items"], "total": data["total"], "limit": limit, "offset": offset}
 
 
 @router.post("", status_code=201)

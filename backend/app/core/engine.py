@@ -234,6 +234,16 @@ class BrowserAgentEngine:
             result.append(self._profile_dict(config, status))
         return result
 
+    def list_profiles_page(self, limit: int | None = None, offset: int = 0) -> dict[str, Any]:
+        """分页列表：只为当前页探测状态，列表规模不再拖垮接口。"""
+        configs = self.pm.list_profiles()
+        total = len(configs)
+        if limit is not None:
+            start = max(0, offset)
+            configs = configs[start : start + limit]
+        items = [self._profile_dict(config, self.pm.get_profile_status(config.id)) for config in configs]
+        return {"items": items, "total": total}
+
     def get_profile(self, profile_id: str) -> dict[str, Any]:
         config = self.pm.get_profile(profile_id)
         return self._profile_dict(config, self.pm.get_profile_status(profile_id))

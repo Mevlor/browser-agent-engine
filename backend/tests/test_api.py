@@ -110,6 +110,27 @@ def test_unknown_api_path_returns_json_404_without_frontend_build(tmp_settings, 
         assert body["error"]["message"]
 
 
+def test_profile_list_pagination(client) -> None:
+    """Profile 列表分页：只返回当前页并带 total；参数越界报错。"""
+    for i in range(3):
+        resp = client.post(
+            "/api/profiles",
+            json={"id": f"page_p{i}", "name": f"分页{i}", "port": 29400 + i},
+        )
+        assert resp.status_code == 201
+
+    body = client.get("/api/profiles", params={"limit": 2, "offset": 0}).json()
+    assert body["total"] == 3
+    assert len(body["items"]) == 2
+
+    body = client.get("/api/profiles", params={"limit": 2, "offset": 2}).json()
+    assert body["total"] == 3
+    assert len(body["items"]) == 1
+
+    assert client.get("/api/profiles", params={"limit": 0}).status_code == 400
+    assert client.get("/api/profiles", params={"offset": -1}).status_code == 400
+
+
 def test_lib_modules_api_roundtrip(client) -> None:
     """公共库 REST 通道：列表/读/写，语法错误拒绝。"""
     assert client.get("/api/workflows/lib").json()["items"] == []

@@ -14,7 +14,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
@@ -25,6 +25,9 @@ import type { Profile } from '../../types';
 export default function Profiles() {
   const { message } = AntdApp.useApp();
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -35,13 +38,22 @@ export default function Profiles() {
 
   const load = async () => {
     try {
-      setProfiles(await api.listProfiles());
+      // 服务端分页：只取当前页，列表再大也不会拖垮接口
+      const result = await api.listProfiles({ limit: pageSize, offset: (page - 1) * pageSize });
+      setProfiles(result.items);
+      setTotal(result.total);
     } catch (exc) {
       message.error(extractError(exc));
     }
   };
 
   usePolling(load, 4000);
+
+  // 翻页/改页大小立即加载，不用等下一轮轮询
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, pageSize]);
 
   const runAction = async (action: 'start' | 'stop', profile: Profile) => {
     setLoading(true);
@@ -196,7 +208,18 @@ export default function Profiles() {
         loading={loading}
         columns={columns}
         dataSource={profiles}
-        pagination={false}
+        pagination={{
+          current: page,
+          pageSize,
+          total,
+          showSizeChanger: true,
+          pageSizeOptions: [20, 50, 100],
+          showTotal: (count) => `共 ${count} 个 Profile`,
+          onChange: (nextPage, nextSize) => {
+            setPage(nextPage);
+            setPageSize(nextSize);
+          },
+        }}
         scroll={{ x: 1000 }}
         locale={{ emptyText: '暂无 Profile' }}
       />

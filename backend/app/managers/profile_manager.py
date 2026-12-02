@@ -60,6 +60,8 @@ LOCK_FILE_NAME = ".engine.lock"
 #: 端口探测在部分机器上对「已关闭端口」不会立刻返回 RST，必须靠超时结束，
 #: 因此给状态查询加一个极短 TTL 缓存，避免一次请求内重复探测。
 STATUS_CACHE_TTL = 1.0
+#: 进程索引缓存：一次扫描服务所有 Profile，避免逐个 process_iter（列表页常见 N×全量扫描）
+PROCESS_INDEX_TTL = 2.0
 
 
 # ---------------------------- 运行时辅助 ----------------------------
@@ -202,6 +204,7 @@ class ProfileManager:
         self._browser_factory: BrowserFactory = browser_factory or _launch_browser
         self._sessions: dict[str, _ProfileSession] = {}
         self._status_cache: dict[str, tuple[float, ProfileRuntimeStatus]] = {}
+        self._process_index_cache: tuple[float, dict[str, psutil.Process]] | None = None
         self._guard = threading.RLock()
         self._seed_profiles(seed_path)
 
@@ -228,6 +231,7 @@ class ProfileManager:
 
     def _invalidate_status(self, profile_id: str) -> None:
         self._status_cache.pop(profile_id, None)
+        self._process_index_cache = None
 
     def _read_profile_status(self, profile_id: str) -> ProfileRuntimeStatus:
         profile = self.get_profile(profile_id)
@@ -812,23 +816,35 @@ class ProfileManager:
                 pass
 
     def _find_profile_process(self, profile: ProfileConfig) -> psutil.Process | None:
-        """查找正在使用该 Profile 目录的 Chrome 主进程。"""
+        """查找正在使用该 Profile 目录的 Chrome 主进程（经进程索引，短 TTL 缓存）。"""
         target = os.path.normcase(os.path.abspath(profile.user_data_path))
+        return self._process_index().get(target)
+
+    def _process_index(self) -> dict[str, psutil.Process]:
+        """一次扫描建立 user_data_path -> Chrome 主进程 索引。
+
+        列表/总览会对每个 Profile 查进程，逐个 process_iter 是 N×全量扫描；
+        索引化后一次全量扫描服务所有 Profile，改短 TTL 换新鲜度。
+        """
+        now = time.monotonic()
+        cached = self._process_index_cache
+        if cached is not None and (now - cached[0]) < PROCESS_INDEX_TTL:
+            return cached[1]
+        index: dict[str, psutil.Process] = {}
         for proc in psutil.process_iter(["pid", "name", "cmdline"]):
             try:
                 info = proc.info
                 if (info.get("name") or "").lower() not in ("chrome.exe", "chrome"):
                     continue
-                data_dir = None
                 for arg in info.get("cmdline") or []:
                     if arg.startswith("--user-data-dir="):
-                        data_dir = arg.split("=", 1)[1].strip('"')
+                        data_dir = os.path.normcase(os.path.abspath(arg.split("=", 1)[1].strip('"')))
+                        index.setdefault(data_dir, proc)
                         break
-                if data_dir and os.path.normcase(os.path.abspath(data_dir)) == target:
-                    return proc
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
-        return None
+        self._process_index_cache = (now, index)
+        return index
 
     def _seed_profiles(self, seed_path: str | Path | None = None) -> None:
         # 默认读取「配置文件同目录」的 profiles.json；自定义配置目录不会误用项目默认种子

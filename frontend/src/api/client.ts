@@ -61,7 +61,13 @@ export const api = {
     (await http.put('/system/settings', payload)).data,
 
   // ---- profiles ----
-  listProfiles: async (): Promise<Profile[]> => (await http.get('/profiles')).data.items,
+  listProfiles: async (params?: {
+    limit?: number;
+    offset?: number;
+  }): Promise<{ items: Profile[]; total: number }> => {
+    const data = (await http.get('/profiles', { params })).data;
+    return { items: data.items, total: data.total ?? data.items.length };
+  },
   createProfile: async (payload: {
     id: string;
     name?: string;

@@ -106,9 +106,9 @@ export default function Tasks() {
   usePolling(load, 4000);
 
   useEffect(() => {
-    Promise.all([api.listProfiles(), api.listWorkflows()])
-      .then(([profileItems, workflowItems]) => {
-        setProfiles(profileItems);
+    Promise.all([api.listProfiles({ limit: 500 }), api.listWorkflows()])
+      .then(([profileResult, workflowItems]) => {
+        setProfiles(profileResult.items);
         setWorkflows(workflowItems);
       })
       .catch((exc) => message.error(extractError(exc)));
