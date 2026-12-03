@@ -62,6 +62,8 @@ LOCK_FILE_NAME = ".engine.lock"
 STATUS_CACHE_TTL = 1.0
 #: 进程索引缓存：一次扫描服务所有 Profile，避免逐个 process_iter（列表页常见 N×全量扫描）
 PROCESS_INDEX_TTL = 2.0
+#: 监听端口索引缓存：单端口 connect 对闭端口会被拖满超时（~150ms/个），批量读取必须避开
+PORT_INDEX_TTL = 2.0
 
 
 # ---------------------------- 运行时辅助 ----------------------------
@@ -205,6 +207,7 @@ class ProfileManager:
         self._sessions: dict[str, _ProfileSession] = {}
         self._status_cache: dict[str, tuple[float, ProfileRuntimeStatus]] = {}
         self._process_index_cache: tuple[float, dict[str, psutil.Process]] | None = None
+        self._port_index_cache: tuple[float, set[int] | None] | None = None
         self._guard = threading.RLock()
         self._seed_profiles(seed_path)
 
@@ -221,32 +224,43 @@ class ProfileManager:
                 raise ProfileNotFound(profile_id)
             return _to_config(record)
 
-    def get_profile_status(self, profile_id: str) -> ProfileRuntimeStatus:
+    def get_profile_status(self, profile_id: str, *, quick: bool = False) -> ProfileRuntimeStatus:
+        """读取 Profile 状态。
+
+        quick=True 供列表/总览使用：不做任何 HTTP 探测（调试端口确认、存活兜底），
+        只用会话状态 + 进程索引——列表每行都可能触发 1.5s 探测超时，批量读取必须便宜。
+        """
         cached = self._status_cache.get(profile_id)
         if cached is not None and (time.monotonic() - cached[0]) < STATUS_CACHE_TTL:
             return cached[1]
-        status = self._read_profile_status(profile_id)
+        status = self._read_profile_status(profile_id, quick=quick)
         self._status_cache[profile_id] = (time.monotonic(), status)
         return status
 
     def _invalidate_status(self, profile_id: str) -> None:
         self._status_cache.pop(profile_id, None)
         self._process_index_cache = None
+        self._port_index_cache = None
 
-    def _read_profile_status(self, profile_id: str) -> ProfileRuntimeStatus:
+    def _read_profile_status(self, profile_id: str, *, quick: bool = False) -> ProfileRuntimeStatus:
         profile = self.get_profile(profile_id)
         session = self._sessions.get(profile_id)
 
         if session is not None:
-            if session.state == ProfileStatus.RUNNING and not self._session_alive(session):
+            if quick:
+                # 快速通道：不探活。浏览器句柄都没了才算明确异常
+                if session.state == ProfileStatus.RUNNING and session.browser is None:
+                    session.state = ProfileStatus.ERROR
+                    session.last_error = session.last_error or "浏览器进程已退出"
+            elif session.state == ProfileStatus.RUNNING and not self._session_alive(session):
                 session.state = ProfileStatus.ERROR
                 session.last_error = session.last_error or "浏览器进程已退出"
             return self._status_of(profile, session)
 
         # 引擎未管理该 Profile，但可能存在历史浏览器进程（服务重启 / 手动启动）
-        if _port_in_use(profile.port):
+        if self._port_seems_open(profile.port):
             proc = self._find_profile_process(profile)
-            if proc is not None and _debug_port_ready(profile.port):
+            if proc is not None and (quick or _debug_port_ready(profile.port)):
                 return ProfileRuntimeStatus(
                     profile_id=profile.id,
                     name=profile.name,
@@ -819,6 +833,35 @@ class ProfileManager:
         """查找正在使用该 Profile 目录的 Chrome 主进程（经进程索引，短 TTL 缓存）。"""
         target = os.path.normcase(os.path.abspath(profile.user_data_path))
         return self._process_index().get(target)
+
+    def _port_seems_open(self, port: int) -> bool:
+        """端口是否有监听。快速路径走批量索引；索引不可用时回退逐个探测。"""
+        ports = self._listening_ports()
+        if ports is not None:
+            return port in ports
+        return _port_in_use(port)
+
+    def _listening_ports(self) -> set[int] | None:
+        """一次 net_connections 列出全部监听端口（短 TTL 缓存）；失败返回 None。
+
+        逐个 connect 探测在部分环境会拖满超时（闭端口 ~150ms/个），
+        列表批量读状态时这是主要耗时——批量索引一次 ~10ms 服务全部 Profile。
+        """
+        now = time.monotonic()
+        cached = self._port_index_cache
+        if cached is not None and (now - cached[0]) < PORT_INDEX_TTL:
+            return cached[1]
+        ports: set[int] | None
+        try:
+            ports = {
+                conn.laddr.port
+                for conn in psutil.net_connections(kind="tcp")
+                if conn.status == psutil.CONN_LISTEN and conn.laddr
+            }
+        except (psutil.AccessDenied, psutil.Error, OSError):
+            ports = None
+        self._port_index_cache = (now, ports)
+        return ports
 
     def _process_index(self) -> dict[str, psutil.Process]:
         """一次扫描建立 user_data_path -> Chrome 主进程 索引。

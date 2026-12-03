@@ -230,7 +230,7 @@ class BrowserAgentEngine:
     def list_profiles(self) -> list[dict[str, Any]]:
         result = []
         for config in self.pm.list_profiles():
-            status = self.pm.get_profile_status(config.id)
+            status = self.pm.get_profile_status(config.id, quick=True)
             result.append(self._profile_dict(config, status))
         return result
 
@@ -241,7 +241,7 @@ class BrowserAgentEngine:
         if limit is not None:
             start = max(0, offset)
             configs = configs[start : start + limit]
-        items = [self._profile_dict(config, self.pm.get_profile_status(config.id)) for config in configs]
+        items = [self._profile_dict(config, self.pm.get_profile_status(config.id, quick=True)) for config in configs]
         return {"items": items, "total": total}
 
     def get_profile(self, profile_id: str) -> dict[str, Any]:
@@ -991,7 +991,7 @@ class BrowserAgentEngine:
         items: list[dict[str, Any]] = []
         running_count = 0
         for profile in profiles:
-            status = self.pm.get_profile_status(profile.id)
+            status = self.pm.get_profile_status(profile.id, quick=True)
             if status.status.value == "RUNNING":
                 running_count += 1
             # 明细只带活跃（非 STOPPED）的：总览只需要计数和异常，不放大载荷

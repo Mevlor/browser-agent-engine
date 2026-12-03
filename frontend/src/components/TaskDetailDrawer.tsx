@@ -198,7 +198,7 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                   columns={LOG_COLUMNS}
                   dataSource={logs}
                   pagination={false}
-                  scroll={{ y: 420 }}
+                  scroll={{ y: 'calc(100vh - 250px)' }}
                   locale={{ emptyText: '暂无日志' }}
                 />
               ),
