@@ -460,9 +460,16 @@ export default function Schedules() {
           </Form.Item>
 
           {mode === 'minutely' && (
-            <Form.Item name="minute_interval" label="分钟" rules={[{ required: true }]}>
-              <InputNumber min={1} max={59} style={{ width: 200 }} addonAfter="分钟" />
-            </Form.Item>
+            <div style={{ display: 'flex', gap: 16, marginBottom: 4 }}>
+              <Form.Item
+                name="minute_interval"
+                label="分钟"
+                rules={[{ required: true }]}
+                style={{ marginBottom: 8 }}
+              >
+                <InputNumber min={1} max={59} style={{ width: 120 }} />
+              </Form.Item>
+            </div>
           )}
           {mode === 'hourly' && (
             <div style={{ display: 'flex', gap: 16, marginBottom: 4 }}>
