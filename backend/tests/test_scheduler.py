@@ -738,4 +738,6 @@ def test_force_restart_browser_when_probe_fails(
     task = env.scheduler.submit("account_a", "demo/hang", {}, timeout=3)
     final = wait_for(lambda: _terminal(env, task.id), timeout=20)
     assert final.status == TaskStatus.TIMEOUT
+    # 强杀是超时后的异步动作，慢机器上要等它落定再断言
+    wait_for(lambda: calls, timeout=10, message="等待异步强杀未发生")
     assert calls == ["account_a"]

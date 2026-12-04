@@ -35,13 +35,21 @@ def _add_workflow(root: Path, workflow_id: str) -> None:
 
 
 # ---------------------------- 时间计算 ----------------------------
-def test_next_daily_utc_same_day_and_next_day() -> None:
-    now_local = datetime(2026, 12, 4, 8, 0, 0)  # 本地 08:00
-    same_day = next_daily_utc("09:00", now_local)
-    assert same_day == datetime(2026, 12, 4, 1, 0, 0)  # UTC 01:00 = 本地 09:00
+def _to_local(utc_naive: datetime) -> datetime:
+    return utc_naive.replace(tzinfo=timezone.utc).astimezone()
 
-    after = next_daily_utc("07:30", now_local)
-    assert after == datetime(2026, 12, 4, 23, 30, 0)  # 次日本地 07:30
+
+def test_next_daily_utc_same_day_and_next_day() -> None:
+    """与时区无关：本地 08:00 传入，09:00 应是当天，07:30 应是次日。"""
+    now_local = datetime(2026, 12, 4, 8, 0, 0)
+
+    same_day = _to_local(next_daily_utc("09:00", now_local))
+    assert (same_day.hour, same_day.minute) == (9, 0)
+    assert same_day.date() == now_local.date()
+
+    after = _to_local(next_daily_utc("07:30", now_local))
+    assert (after.hour, after.minute) == (7, 30)
+    assert (after.date() - now_local.date()).days == 1
 
     with pytest.raises(ScheduleInvalid):
         next_daily_utc("25:00", now_local)
