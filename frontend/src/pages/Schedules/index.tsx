@@ -1,3 +1,4 @@
+import { InfoCircleOutlined } from '@ant-design/icons';
 import {
   Alert,
   App as AntdApp,
@@ -282,6 +283,7 @@ export default function Schedules() {
     {
       title: '名称',
       dataIndex: 'name',
+      width: 180,
       render: (value: string, record) => (
         <Space direction="vertical" size={0}>
           <Typography.Text strong>{value || record.id}</Typography.Text>
@@ -379,14 +381,14 @@ export default function Schedules() {
   ];
 
   const timeFields = (
-    <Space size={12}>
-      <Form.Item name="hour" label="小时" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
-        <InputNumber min={0} max={23} style={{ width: 110 }} />
+    <div style={{ display: 'flex', gap: 16, marginBottom: 4 }}>
+      <Form.Item name="hour" label="小时" rules={[{ required: true }]} style={{ marginBottom: 8 }}>
+        <InputNumber min={0} max={23} style={{ width: 120 }} />
       </Form.Item>
-      <Form.Item name="minute" label="分钟" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
-        <InputNumber min={0} max={59} style={{ width: 110 }} />
+      <Form.Item name="minute" label="分钟" rules={[{ required: true }]} style={{ marginBottom: 8 }}>
+        <InputNumber min={0} max={59} style={{ width: 120 }} />
       </Form.Item>
-    </Space>
+    </div>
   );
 
   return (
@@ -407,7 +409,15 @@ export default function Schedules() {
           </Button>
         }
       >
-        <Table rowKey="id" size="small" columns={columns} dataSource={items} loading={loading} pagination={false} />
+        <Table
+          rowKey="id"
+          size="small"
+          columns={columns}
+          dataSource={items}
+          loading={loading}
+          pagination={false}
+          scroll={{ x: 1000 }}
+        />
       </Card>
 
       <Modal
@@ -455,14 +465,19 @@ export default function Schedules() {
             </Form.Item>
           )}
           {mode === 'hourly' && (
-            <Space size={12} style={{ width: '100%' }}>
-              <Form.Item name="hour_interval" label="小时" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
-                <InputNumber min={1} max={23} style={{ width: 110 }} />
+            <div style={{ display: 'flex', gap: 16, marginBottom: 4 }}>
+              <Form.Item
+                name="hour_interval"
+                label="小时"
+                rules={[{ required: true }]}
+                style={{ marginBottom: 8 }}
+              >
+                <InputNumber min={1} max={23} style={{ width: 120 }} />
               </Form.Item>
-              <Form.Item name="minute" label="分钟" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
-                <InputNumber min={0} max={59} style={{ width: 110 }} />
+              <Form.Item name="minute" label="分钟" rules={[{ required: true }]} style={{ marginBottom: 8 }}>
+                <InputNumber min={0} max={59} style={{ width: 120 }} />
               </Form.Item>
-            </Space>
+            </div>
           )}
           {mode === 'daily' && timeFields}
           {mode === 'weekly' && (
@@ -512,9 +527,10 @@ export default function Schedules() {
             </Form.Item>
           )}
 
-          <Typography.Paragraph type="secondary" style={{ marginTop: -4, marginBottom: 12 }}>
+          <div style={{ margin: '0 0 16px', color: 'rgba(0, 0, 0, 0.45)', fontSize: 13 }}>
+            <InfoCircleOutlined style={{ marginRight: 6 }} />
             {hint()}
-          </Typography.Paragraph>
+          </div>
 
           <Form.Item name="params" label="任务参数（JSON）" rules={[{ required: true, message: '至少填 {}' }]}>
             <Input.TextArea rows={4} style={{ fontFamily: 'Consolas, monospace', fontSize: 12 }} />
