@@ -138,7 +138,7 @@ def demo_workflow(tmp_settings):
 
 # ---------------------------- 提交校验 ----------------------------
 def test_submit_rejects_unknown_workflow(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
     with pytest.raises(WorkflowNotFound):
         env.scheduler.submit("account_a", "demo/not_exist", {})
@@ -146,7 +146,7 @@ def test_submit_rejects_unknown_workflow(demo_workflow, build_env, pm) -> None:
 
 
 def test_submit_rejects_invalid_params(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
     with pytest.raises(WorkflowParamError):
         env.scheduler.submit("account_a", "demo/sleep", {"typo": 1})
@@ -154,14 +154,14 @@ def test_submit_rejects_invalid_params(demo_workflow, build_env, pm) -> None:
 
 
 def test_submit_rejects_disabled_profile(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701, enabled=False)
+    make_profile(pm, "account_a", 29701, enabled=False)
     env = build_env()
     with pytest.raises(ProfileDisabled):
         env.scheduler.submit("account_a", "demo/sleep", {})
 
 
 def test_submit_rejects_disabled_workflow(demo_workflow, build_env, pm, tmp_settings) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
     env.registry.set_enabled("demo/sleep", False)
     with pytest.raises(WorkflowDisabled):
@@ -170,7 +170,7 @@ def test_submit_rejects_disabled_workflow(demo_workflow, build_env, pm, tmp_sett
 
 # ---------------------------- 基本执行 ----------------------------
 def test_task_runs_to_success(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0})
@@ -189,7 +189,7 @@ def _terminal(env, task_id: str):
 
 
 def test_task_logs_persisted(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0})
     wait_for(lambda: _terminal(env, task.id))
@@ -209,7 +209,7 @@ def test_task_logs_persisted(demo_workflow, build_env, pm) -> None:
 
 # ---------------------------- 排队与并发 ----------------------------
 def test_same_profile_tasks_are_queued(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     first = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.5})
@@ -227,8 +227,8 @@ def test_same_profile_tasks_are_queued(demo_workflow, build_env, pm) -> None:
 
 
 def test_different_profiles_run_concurrently(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
-    make_profile(pm, "account_b", 9702)
+    make_profile(pm, "account_a", 29701)
+    make_profile(pm, "account_b", 29702)
     env = build_env(max_concurrent=3)
 
     a = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.6})
@@ -245,8 +245,8 @@ def test_different_profiles_run_concurrently(demo_workflow, build_env, pm) -> No
 
 
 def test_global_concurrency_limit(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
-    make_profile(pm, "account_b", 9702)
+    make_profile(pm, "account_a", 29701)
+    make_profile(pm, "account_b", 29702)
     env = build_env(max_concurrent=1)
 
     a = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.4})
@@ -271,8 +271,8 @@ def test_global_concurrency_limit(demo_workflow, build_env, pm) -> None:
 
 def test_pause_requeues_task_waiting_for_slot(demo_workflow, build_env, pm) -> None:
     """暂停发生在「已出队、等并发许可」阶段：任务必须回队，不得照跑。"""
-    make_profile(pm, "account_a", 9701)
-    make_profile(pm, "account_b", 9702)
+    make_profile(pm, "account_a", 29701)
+    make_profile(pm, "account_b", 29702)
     env = build_env(max_concurrent=1)
 
     # 先让 holder 稳稳占住唯一的并发许可，再投 waiter，保证它卡在 _acquire_slot
@@ -294,7 +294,7 @@ def test_pause_requeues_task_waiting_for_slot(demo_workflow, build_env, pm) -> N
 
 def test_pause_after_slot_granted_does_not_start(demo_workflow, build_env, pm, monkeypatch) -> None:
     """暂停插在「拿到并发许可」与「正式开跑」之间：启动门闩必须拦住，任务回队不执行。"""
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(max_concurrent=1)
 
     original = env.scheduler._acquire_slot
@@ -328,7 +328,7 @@ def test_stop_after_gate_tracks_running_task(demo_workflow, build_env, pm, monke
     mark_running 与 _running 登记必须原子，否则 stop() 的快照里没有这个任务，
     会直接返回，让任务在调度器已停止后继续执行。
     """
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(max_concurrent=1)
 
     original_run = env.scheduler._run_task
@@ -367,8 +367,8 @@ def test_stop_after_gate_tracks_running_task(demo_workflow, build_env, pm, monke
 
 def test_clear_queue_cancels_dequeued_task(demo_workflow, build_env, pm) -> None:
     """清队列必须覆盖已出队、尚未开跑的任务，不能只扫 _queues。"""
-    make_profile(pm, "account_a", 9701)
-    make_profile(pm, "account_b", 9702)
+    make_profile(pm, "account_a", 29701)
+    make_profile(pm, "account_b", 29702)
     env = build_env(max_concurrent=1)
 
     holder = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.8})
@@ -387,7 +387,7 @@ def test_clear_queue_cancels_dequeued_task(demo_workflow, build_env, pm) -> None
 
 # ---------------------------- 取消与超时 ----------------------------
 def test_cancel_queued_task(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     first = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.5})
@@ -403,7 +403,7 @@ def test_cancel_queued_task(demo_workflow, build_env, pm) -> None:
 
 
 def test_cancel_running_task(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 5})
@@ -417,7 +417,7 @@ def test_cancel_running_task(demo_workflow, build_env, pm) -> None:
 
 
 def test_timeout_marks_timeout(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2)
 
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 10}, timeout=1)
@@ -432,7 +432,7 @@ def test_python_loop_hang_is_interrupted_without_restart(
     demo_workflow, build_env, pm, monkeypatch
 ) -> None:
     """忽略取消的纯 Python 循环应被异步异常打断，不需要强杀浏览器。"""
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2)
     calls: list[str] = []
     monkeypatch.setattr(pm, "force_kill", lambda profile_id: calls.append(profile_id))
@@ -456,7 +456,7 @@ def test_retry_terminal_task(tmp_settings, build_env, pm) -> None:
     make_workflow(
         tmp_settings.workflows_dir, "demo/flaky", workflow_id="demo/flaky", code=FAIL_ONCE_CODE, params={}
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     task = env.scheduler.submit("account_a", "demo/flaky", {})
@@ -471,7 +471,7 @@ def test_retry_terminal_task(tmp_settings, build_env, pm) -> None:
 
 
 def test_retry_rejects_running_task(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0.5})
     with pytest.raises(TaskStateError):
@@ -480,7 +480,7 @@ def test_retry_rejects_running_task(demo_workflow, build_env, pm) -> None:
 
 
 def test_recover_interrupted_tasks(demo_workflow, build_env, pm, tmp_settings) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     running = env.tm.create_task(profile_id="account_a", workflow_id="demo/sleep", params={})
@@ -505,7 +505,7 @@ def test_recover_interrupted_tasks(demo_workflow, build_env, pm, tmp_settings) -
 
 # ---------------------------- 状态机 ----------------------------
 def test_state_machine_rejects_invalid_transition(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
     task = env.tm.create_task(profile_id="account_a", workflow_id="demo/sleep", params={})
 
@@ -519,8 +519,8 @@ def test_state_machine_rejects_invalid_transition(demo_workflow, build_env, pm) 
 
 
 def test_list_tasks_filters(demo_workflow, build_env, pm) -> None:
-    make_profile(pm, "account_a", 9701)
-    make_profile(pm, "account_b", 9702)
+    make_profile(pm, "account_a", 29701)
+    make_profile(pm, "account_b", 29702)
     env = build_env()
 
     a = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 0})
@@ -541,7 +541,7 @@ def test_hung_workflow_is_interrupted(tmp_settings, build_env, pm) -> None:
     make_workflow(
         tmp_settings.workflows_dir, "demo/sleep", workflow_id="demo/sleep", code=SLEEP_CODE, params=WF_PARAMS
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2, abandon_after=0.5, max_orphans=5)
 
     task = env.scheduler.submit("account_a", "demo/hang", {}, timeout=1)
@@ -562,7 +562,7 @@ def test_scheduler_degrades_after_orphan_limit(tmp_settings, build_env, pm) -> N
     make_workflow(
         tmp_settings.workflows_dir, "demo/blocked", workflow_id="demo/blocked", code=BLOCKED_CODE, params={}
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2, abandon_after=0.3, max_orphans=1)
 
     task = env.scheduler.submit("account_a", "demo/blocked", {}, timeout=1)
@@ -577,7 +577,7 @@ def test_stop_preserves_queued_and_resumes(tmp_settings, build_env, pm) -> None:
     make_workflow(
         tmp_settings.workflows_dir, "demo/sleep", workflow_id="demo/sleep", code=SLEEP_CODE, params=WF_PARAMS
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.3)
 
     first = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 3})
@@ -621,7 +621,7 @@ def test_heartbeat_extends_timeout(tmp_settings, build_env, pm) -> None:
             "interval": {"type": "number", "required": True},
         },
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2)
 
     # 单次窗口 1s，总耗时约 2.4s；每 0.4s 心跳一次
@@ -638,7 +638,7 @@ def test_zero_timeout_disables_limit(tmp_settings, build_env, pm) -> None:
     make_workflow(
         tmp_settings.workflows_dir, "demo/sleep", workflow_id="demo/sleep", code=SLEEP_CODE, params=WF_PARAMS
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2)
 
     task = env.scheduler.submit("account_a", "demo/sleep", {"seconds": 2.2}, timeout=0)
@@ -658,7 +658,7 @@ def test_workflow_manifest_timeout_used(tmp_settings, build_env, pm) -> None:
         params=WF_PARAMS,
         manifest_extra={"timeout": 120},
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     from_manifest = env.scheduler.submit("account_a", "demo/slow", {"seconds": 0})
@@ -683,7 +683,7 @@ def test_max_runtime_caps_heartbeat(tmp_settings, build_env, pm) -> None:
             "interval": {"type": "number", "required": True},
         },
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2)
 
     # 空闲超时给 60s，但绝对上限 2s；每 0.3s 心跳一次
@@ -711,7 +711,7 @@ def test_manifest_max_runtime_applies(tmp_settings, build_env, pm) -> None:
         params=WF_PARAMS,
         manifest_extra={"max_runtime": 42},
     )
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env()
 
     from_manifest = env.scheduler.submit("account_a", "demo/slow", {"seconds": 0})
@@ -728,7 +728,7 @@ def test_force_restart_browser_when_probe_fails(
 ) -> None:
     """异步终止后探活失败时，应重启该 Profile 的浏览器。"""
     make_workflow(tmp_settings.workflows_dir, "demo/hang", workflow_id="demo/hang", code=HANG_CODE, params={})
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     env = build_env(grace=0.2, abandon_after=0.5)
 
     calls: list[str] = []

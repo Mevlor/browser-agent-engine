@@ -5,6 +5,7 @@ import Credentials from './pages/Credentials';
 import Dashboard from './pages/Dashboard';
 import Logs from './pages/Logs';
 import Profiles from './pages/Profiles';
+import Schedules from './pages/Schedules';
 import Settings from './pages/Settings';
 import Tasks from './pages/Tasks';
 import Workflows from './pages/Workflows';
@@ -17,6 +18,7 @@ export default function App() {
         <Route path="/profiles" element={<Profiles />} />
         <Route path="/workflows" element={<Workflows />} />
         <Route path="/tasks" element={<Tasks />} />
+        <Route path="/schedules" element={<Schedules />} />
         <Route path="/logs" element={<Logs />} />
         <Route path="/credentials" element={<Credentials />} />
         <Route path="/settings" element={<Settings />} />

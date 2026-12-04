@@ -8,6 +8,7 @@ import type {
   LibModuleMeta,
   Metrics,
   Profile,
+  ScheduleInfo,
   SystemStatus,
   Task,
   TaskLog,
@@ -171,4 +172,34 @@ export const api = {
     (await http.get('/workflows/lib/module', { params: { name } })).data.module,
   writeLibModule: async (name: string, source: string): Promise<{ name: string; size: number }> =>
     (await http.put('/workflows/lib/module', { name, source })).data.module,
+
+  // ---- 计划任务 ----
+  listSchedules: async (): Promise<ScheduleInfo[]> => (await http.get('/schedules')).data.items,
+  createSchedule: async (payload: {
+    name?: string;
+    workflow_id: string;
+    profile_id: string;
+    params: Record<string, unknown>;
+    schedule_type: 'interval' | 'daily';
+    interval_minutes: number;
+    time_of_day: string;
+    enabled: boolean;
+  }): Promise<ScheduleInfo> => (await http.post('/schedules', payload)).data.schedule,
+  updateSchedule: async (
+    id: string,
+    payload: Partial<{
+      name: string;
+      workflow_id: string;
+      profile_id: string;
+      params: Record<string, unknown>;
+      schedule_type: 'interval' | 'daily';
+      interval_minutes: number;
+      time_of_day: string;
+      enabled: boolean;
+    }>,
+  ): Promise<ScheduleInfo> => (await http.put(`/schedules/${id}`, payload)).data.schedule,
+  deleteSchedule: async (id: string): Promise<boolean> =>
+    (await http.delete(`/schedules/${id}`)).data.deleted,
+  runSchedule: async (id: string): Promise<{ task_id: string; schedule: ScheduleInfo }> =>
+    (await http.post(`/schedules/${id}/run`)).data,
 };

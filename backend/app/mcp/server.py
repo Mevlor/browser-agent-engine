@@ -333,6 +333,77 @@ def describe_credentials() -> list[dict[str, Any]]:
 
 
 @mcp_server.tool()
+def list_schedules() -> list[dict[str, Any]]:
+    """列出计划任务（定时自动提交的 Workflow），含下次/上次运行时间。"""
+    return get_engine_ref().list_schedules()
+
+
+@mcp_server.tool()
+def create_schedule(
+    workflow_id: Annotated[str, Field(description="要运行的 Workflow ID")],
+    profile_id: Annotated[str, Field(description="用哪个 Profile 运行")],
+    schedule_type: Annotated[str, Field(description="interval（每 N 分钟）或 daily（每天 HH:MM）")] = "daily",
+    interval_minutes: Annotated[int, Field(description="interval 模式：间隔分钟数（1-10080）")] = 60,
+    time_of_day: Annotated[str, Field(description="daily 模式：本地时间 HH:MM")] = "09:00",
+    params: Annotated[dict[str, Any] | None, Field(description="任务参数")] = None,
+    name: Annotated[str | None, Field(description="计划名称，不填自动生成")] = None,
+) -> dict[str, Any]:
+    """创建计划任务：到点自动提交一次 Workflow 任务。"""
+    schedule = get_engine_ref().create_schedule(
+        {
+            "workflow_id": workflow_id,
+            "profile_id": profile_id,
+            "schedule_type": schedule_type,
+            "interval_minutes": interval_minutes,
+            "time_of_day": time_of_day,
+            "params": params or {},
+            "name": name,
+        }
+    )
+    return {"success": True, "schedule": schedule}
+
+
+@mcp_server.tool()
+def update_schedule(
+    schedule_id: Annotated[str, Field(description="计划任务 ID")],
+    enabled: Annotated[bool | None, Field(description="启用/停用")] = None,
+    params: Annotated[dict[str, Any] | None, Field(description="新的任务参数")] = None,
+    schedule_type: Annotated[str | None, Field(description="interval 或 daily")] = None,
+    interval_minutes: Annotated[int | None, Field(description="interval 模式间隔分钟数")] = None,
+    time_of_day: Annotated[str | None, Field(description="daily 模式 HH:MM")] = None,
+    name: Annotated[str | None, Field(description="计划名称")] = None,
+) -> dict[str, Any]:
+    """修改计划任务（启停、频率、参数、名称）。"""
+    patch = {
+        key: value
+        for key, value in {
+            "enabled": enabled,
+            "params": params,
+            "schedule_type": schedule_type,
+            "interval_minutes": interval_minutes,
+            "time_of_day": time_of_day,
+            "name": name,
+        }.items()
+        if value is not None
+    }
+    if not patch:
+        return {"success": False, "error": "没有要修改的字段"}
+    return {"success": True, "schedule": get_engine_ref().update_schedule(schedule_id, patch)}
+
+
+@mcp_server.tool()
+def delete_schedule(schedule_id: str) -> dict[str, Any]:
+    """删除计划任务（不影响已提交的任务）。"""
+    return {"success": True, "deleted": get_engine_ref().delete_schedule(schedule_id)}
+
+
+@mcp_server.tool()
+def run_schedule_now(schedule_id: str) -> dict[str, Any]:
+    """立即运行一次计划任务（不改变计划的下次运行时间）。"""
+    return {"success": True, **get_engine_ref().run_schedule(schedule_id)}
+
+
+@mcp_server.tool()
 def export_workflow_archive(
     workflow_id: Annotated[str, Field(description="要导出的 Workflow ID")],
     version: Annotated[

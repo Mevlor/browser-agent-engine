@@ -28,6 +28,7 @@ from ..database.database import Database
 from ..executor.drission_executor import DrissionExecutor
 from ..executor.inspection import inspect_page as _inspect_page
 from ..managers.profile_manager import ProfileManager
+from ..managers.schedule_manager import ScheduleManager
 from ..managers.task_manager import TaskManager
 from ..managers import knowledge
 from ..managers.credential_store import CredentialStore
@@ -48,12 +49,14 @@ from ..managers.workflow_registry import WorkflowRegistry
 from ..models.profile import ProfileConfig, ProfileCreate, ProfileRuntimeStatus
 from ..models.task import TaskInfo, TaskStatus
 from ..models.workflow import WorkflowInfo, WorkflowManifest
+from ..scheduler.schedule_runner import ScheduleRunner
 from ..scheduler.task_scheduler import TaskScheduler
 from ..utils.cleanup import cleanup_artifacts
 from ..utils.errors import (
     BrowserAgentError,
     EngineAlreadyRunning,
     InspectError,
+    ScheduleInvalid,
     TaskStateError,
     WorkflowConflict,
     WorkflowImportError,
@@ -88,6 +91,7 @@ class BrowserAgentEngine:
         self._instance_lock: FileLock | None = None
         self._cleanup_stop = threading.Event()
         self._cleanup_thread: threading.Thread | None = None
+        self._schedule_runner: "ScheduleRunner | None" = None
         #: Workflow 写入串行化：快照/写入/回滚不能交错
         self._workflow_write_lock = threading.Lock()
         config_dir = settings.config_path.parent if settings.config_path else CONFIG_DIR
@@ -104,6 +108,7 @@ class BrowserAgentEngine:
 
         self.db = Database(self.settings.database_path)
         self.db.init_schema()
+        self.schedule_manager = ScheduleManager(self.db)
         self.pm = ProfileManager(self.settings, database=self.db, browser_factory=browser_factory)
         self.registry = WorkflowRegistry(self.settings, database=self.db)
         self.tm = TaskManager(self.db)
@@ -151,6 +156,10 @@ class BrowserAgentEngine:
                 target=self._cleanup_loop, name="artifact-cleanup", daemon=True
             )
             self._cleanup_thread.start()
+
+            # 计划任务触发器：到点自动提交；stop 在 scheduler 之前，避免关停期间新任务
+            self._schedule_runner = ScheduleRunner(self.schedule_manager, self._run_scheduled_workflow)
+            self._schedule_runner.start()
         except Exception:
             # 启动失败必须释放实例锁，否则同机无法重新启动服务
             try:
@@ -171,6 +180,9 @@ class BrowserAgentEngine:
             return
         self._log.info("Engine 正在关闭")
         self._cleanup_stop.set()
+        if self._schedule_runner is not None:
+            self._schedule_runner.stop()
+            self._schedule_runner = None
         if self._cleanup_thread is not None:
             self._cleanup_thread.join(timeout=3)
             self._cleanup_thread = None
@@ -697,6 +709,34 @@ class BrowserAgentEngine:
     def describe_credentials(self) -> list[dict[str, Any]]:
         """凭据契约视图：代号 + 字段名清单。值永远不提供（见 credential_store）。"""
         return self.credential_store.list_meta()
+
+    # ---------------------------- 计划任务 ----------------------------
+    def _run_scheduled_workflow(self, profile_id: str, workflow_id: str, params: dict[str, Any]):
+        return self.submit_task(profile_id=profile_id, workflow_id=workflow_id, params=params)
+
+    def list_schedules(self) -> list[dict[str, Any]]:
+        return self.schedule_manager.list()
+
+    def create_schedule(self, payload: dict[str, Any]) -> dict[str, Any]:
+        # 提前校验目标存在，避免计划建好后才在触发时报错
+        self.registry.get_workflow(str(payload.get("workflow_id") or ""))
+        self.pm.get_profile(str(payload.get("profile_id") or ""))
+        return self.schedule_manager.create(payload)
+
+    def update_schedule(self, schedule_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        if patch.get("workflow_id"):
+            self.registry.get_workflow(str(patch["workflow_id"]))
+        if patch.get("profile_id"):
+            self.pm.get_profile(str(patch["profile_id"]))
+        return self.schedule_manager.update(schedule_id, patch)
+
+    def delete_schedule(self, schedule_id: str) -> bool:
+        return self.schedule_manager.delete(schedule_id)
+
+    def run_schedule(self, schedule_id: str) -> dict[str, Any]:
+        if self._schedule_runner is None:
+            raise ScheduleInvalid("调度器尚未启动")
+        return self._schedule_runner.run_now(schedule_id)
 
     # ---------------------------- Task ----------------------------
     def submit_task(

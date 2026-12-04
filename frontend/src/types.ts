@@ -223,3 +223,19 @@ export interface LibModuleMeta {
   size: number;
   updated_at: string | null;
 }
+
+export interface ScheduleInfo {
+  id: string;
+  name: string;
+  workflow_id: string;
+  profile_id: string;
+  params: Record<string, unknown>;
+  schedule_type: 'interval' | 'daily';
+  interval_minutes: number;
+  time_of_day: string;
+  enabled: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_task_id: string | null;
+  last_error: string | null;
+}

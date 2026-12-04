@@ -205,7 +205,7 @@ def test_settings_get_and_update(client) -> None:
 
 
 def test_settings_update_rejected_when_busy(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/sleep", "profile": "account_a", "params": {"seconds": 2}}
     ).json()
@@ -220,18 +220,18 @@ def test_settings_update_rejected_when_busy(client) -> None:
 
 # ---------------------------- Profile ----------------------------
 def test_profile_crud_and_lifecycle(client) -> None:
-    created = client.post("/api/profiles", json={"id": "account_a", "name": "账号A", "port": 9801})
+    created = client.post("/api/profiles", json={"id": "account_a", "name": "账号A", "port": 29801})
     assert created.status_code == 201
     assert created.json()["profile"]["status"] == "STOPPED"
 
-    duplicate = client.post("/api/profiles", json={"id": "account_a", "name": "x", "port": 9802})
+    duplicate = client.post("/api/profiles", json={"id": "account_a", "name": "x", "port": 29802})
     assert duplicate.status_code == 409
 
     bad_port = client.post("/api/profiles", json={"id": "bad", "port": 80})
     assert bad_port.status_code == 422
 
     assert len(client.get("/api/profiles").json()["items"]) == 1
-    assert client.get("/api/profiles/account_a").json()["profile"]["port"] == 9801
+    assert client.get("/api/profiles/account_a").json()["profile"]["port"] == 29801
 
     started = client.post("/api/profiles/account_a/start")
     assert started.status_code == 200
@@ -318,7 +318,7 @@ def test_workflow_import_rejects_zip_slip(client) -> None:
 
 # ---------------------------- Task ----------------------------
 def test_task_submit_poll_result_and_files(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     resp = client.post(
         "/api/tasks",
@@ -351,7 +351,7 @@ def test_task_submit_poll_result_and_files(client) -> None:
 
 def test_submit_task_passes_max_runtime(client) -> None:
     """前端填写的最大运行时间必须落到任务行上，而不是被静默丢弃。"""
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     resp = client.post(
         "/api/tasks",
@@ -390,7 +390,7 @@ def test_task_exposes_readable_names(client, tmp_settings) -> None:
         manifest_extra={"name": "命名测试"},
     )
     assert client.post("/api/workflows/rescan").status_code == 200
-    client.post("/api/profiles", json={"id": "account_a", "name": "电商账号 A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "电商账号 A", "port": 29801})
 
     resp = client.post(
         "/api/tasks",
@@ -424,7 +424,7 @@ def test_task_exposes_readable_names(client, tmp_settings) -> None:
 
 
 def test_task_submit_validation_errors(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     missing = client.post("/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {}})
     assert missing.status_code == 400
@@ -438,7 +438,7 @@ def test_task_submit_validation_errors(client) -> None:
 
 
 def test_task_cancel_queued(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     first = client.post(
         "/api/tasks", json={"workflow": "demo/sleep", "profile": "account_a", "params": {"seconds": 1}}
@@ -460,7 +460,7 @@ def test_task_cancel_queued(client) -> None:
 
 
 def test_task_retry_failed(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     task = client.post("/api/tasks", json={"workflow": "demo/fail", "profile": "account_a"}).json()
     final = wait_task(client, task["task_id"])
@@ -478,7 +478,7 @@ def test_task_retry_failed(client) -> None:
 
 
 def test_task_list_filters(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "x"}}
     ).json()
@@ -495,7 +495,7 @@ def test_task_list_filters(client) -> None:
 def test_mcp_tools_use_same_engine(client) -> None:
     from app.mcp.server import get_profile_status, list_profiles, list_workflows, submit_task
 
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     assert len(list_profiles()) == 1
     assert get_profile_status("account_a")["status"] == "STOPPED"
@@ -542,7 +542,7 @@ def test_get_workflow_source_returns_code_and_manifest(client) -> None:
 def test_get_failure_context_for_business_error(client) -> None:
     from app.mcp.server import get_failure_context
 
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     submitted = client.post(
         "/api/tasks", json={"workflow": "demo/fail", "profile": "account_a"}
     ).json()
@@ -563,7 +563,7 @@ def test_get_failure_context_for_business_error(client) -> None:
 def test_get_failure_context_when_nothing_captured(client) -> None:
     from app.mcp.server import get_failure_context
 
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     submitted = client.post(
         "/api/tasks",
         json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "ok"}},
@@ -615,7 +615,7 @@ def test_mcp_workflow_editing_tools(client, tmp_settings) -> None:
 def test_mcp_task_logs_retry_and_metrics(client) -> None:
     from app.mcp.server import get_metrics, get_task_logs, retry_task
 
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     submitted = client.post(
         "/api/tasks", json={"workflow": "demo/fail", "profile": "account_a"}
     ).json()
@@ -660,7 +660,7 @@ def test_scheduler_pause_clear_and_resume(client) -> None:
         resume_scheduler,
     )
 
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     paused = pause_scheduler()
     assert paused["paused"] is True
@@ -707,7 +707,7 @@ def test_profile_delete_keeps_data_dir(client) -> None:
 
     from app.mcp.server import create_profile, delete_profile, get_profile_status
 
-    create_profile("account_z", 9899, name="待删除")
+    create_profile("account_z", 29899, name="待删除")
     assert get_profile_status("account_z")["status"] == "STOPPED"
 
     result = delete_profile("account_z")
@@ -810,31 +810,31 @@ def test_failure_context_rejects_path_traversal(client) -> None:
 
 
 def test_profile_update(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     renamed = client.put("/api/profiles/account_a", json={"name": "账号A-改"})
     assert renamed.status_code == 200
     assert renamed.json()["profile"]["name"] == "账号A-改"
 
-    client.post("/api/profiles", json={"id": "account_b", "name": "B", "port": 9802})
-    conflict = client.put("/api/profiles/account_a", json={"port": 9802})
+    client.post("/api/profiles", json={"id": "account_b", "name": "B", "port": 29802})
+    conflict = client.put("/api/profiles/account_a", json={"port": 29802})
     assert conflict.status_code == 409
-    assert "9802" in conflict.json()["error"]["message"]
+    assert "29802" in conflict.json()["error"]["message"]
 
     client.post("/api/profiles/account_a/start")
-    running = client.put("/api/profiles/account_a", json={"port": 9811})
+    running = client.put("/api/profiles/account_a", json={"port": 29811})
     assert running.status_code == 409
     assert "关闭" in running.json()["error"]["message"]
 
     client.post("/api/profiles/account_a/stop")
-    moved = client.put("/api/profiles/account_a", json={"port": 9811, "enabled": False})
+    moved = client.put("/api/profiles/account_a", json={"port": 29811, "enabled": False})
     assert moved.status_code == 200
-    assert moved.json()["profile"]["port"] == 9811
+    assert moved.json()["profile"]["port"] == 29811
     assert moved.json()["profile"]["enabled"] is False
 
 
 def test_tasks_pagination_returns_real_total(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     ids = [
         client.post(
             "/api/tasks",
@@ -856,7 +856,7 @@ def test_tasks_pagination_returns_real_total(client) -> None:
 
 
 def test_task_archive(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "pack"}}
     ).json()
@@ -927,7 +927,7 @@ def test_settings_update_is_atomic(client) -> None:
 
 def test_submit_timeout_semantics(client) -> None:
     """缺省用系统默认；0 表示不限制；负数被拒绝。"""
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     default = client.post(
         "/api/tasks",
@@ -994,7 +994,7 @@ def test_workflow_auto_detects_new_dir(client, tmp_settings) -> None:
 
 # ---------------------------- 参数内容约束 / 错误脱敏 / 指标 ----------------------------
 def test_blank_required_param_rejected(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
 
     for blank in ("", "   "):
         resp = client.post(
@@ -1015,7 +1015,7 @@ def test_blank_required_param_rejected(client) -> None:
 
 
 def test_task_error_is_summary_and_traceback_only_in_logs(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post("/api/tasks", json={"workflow": "demo/fail", "profile": "account_a"}).json()
     final = wait_task(client, task["task_id"])
 
@@ -1036,7 +1036,7 @@ def test_task_error_is_summary_and_traceback_only_in_logs(client) -> None:
 
 
 def test_metrics_aggregation(client) -> None:
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     ok = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "m"}}
     ).json()
@@ -1078,7 +1078,7 @@ def test_token_auth_when_configured(tmp_settings, fake_factory) -> None:
 
 def test_timestamps_are_utc_aware(client) -> None:
     """时间字段必须带时区，否则前端按本地解析会偏 8 小时。"""
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "t"}}
     ).json()
@@ -1106,7 +1106,7 @@ def test_cleanup_handles_aware_task_times(client, tmp_settings) -> None:
     from app.database.models import TaskRecord
 
     engine = client.app.state.engine
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "old"}}
     ).json()
@@ -1130,7 +1130,7 @@ def test_cleanup_handles_aware_task_times(client, tmp_settings) -> None:
 # ---------------------------- 重试语义 / 导航失败 / 指标与设置 ----------------------------
 def test_retry_rejects_success_task(client) -> None:
     """已成功的任务不能重跑，避免有副作用的 Workflow 重复执行。"""
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "ok"}}
     ).json()
@@ -1150,7 +1150,7 @@ def test_retry_rejects_success_task(client) -> None:
 def test_metrics_marks_deleted_workflow(client, tmp_settings) -> None:
     import shutil
 
-    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 9801})
+    client.post("/api/profiles", json={"id": "account_a", "name": "A", "port": 29801})
     task = client.post(
         "/api/tasks", json={"workflow": "demo/echo", "profile": "account_a", "params": {"msg": "m"}}
     ).json()

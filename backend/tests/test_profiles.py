@@ -136,8 +136,8 @@ def test_seed_profiles_from_file(tmp_settings, fake_factory, tmp_path: Path) -> 
     seed.write_text(
         json.dumps(
             [
-                {"id": "seed_a", "name": "A", "port": 9601, "enabled": True},
-                {"id": "seed_b", "name": "B", "port": 9602, "enabled": True},
+                {"id": "seed_a", "name": "A", "port": 29601, "enabled": True},
+                {"id": "seed_b", "name": "B", "port": 29602, "enabled": True},
             ],
             ensure_ascii=False,
         ),
@@ -166,7 +166,7 @@ def test_force_kill_keeps_lock_until_process_gone(pm, monkeypatch) -> None:
     """强杀时必须先置 STOPPING、保留会话与目录锁，确认进程退出后才释放。"""
     import app.managers.profile_manager as profile_module
 
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     pm.start_profile("account_a")
     session = pm._sessions["account_a"]
     observed = {}
@@ -191,7 +191,7 @@ def test_force_kill_isolates_when_process_survives(pm, monkeypatch) -> None:
     """进程杀不掉时必须保留目录锁并拒绝新任务，直到进程真正退出。"""
     from app.utils.errors import ProfileIsolated
 
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     pm.start_profile("account_a")
     session = pm._sessions["account_a"]
 
@@ -224,7 +224,7 @@ def test_force_kill_without_session_waits_for_found_pid(pm, monkeypatch) -> None
     """没有会话时也必须等待「实际找到并终止」的 pid，而不是 None。"""
     from types import SimpleNamespace
 
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     waited: list = []
     killed: list[int] = []
 
@@ -244,7 +244,7 @@ def test_stop_profile_keeps_lock_when_process_survives(pm, monkeypatch) -> None:
     """正常停止路径同样不能被绕过：进程没退出就保留锁。"""
     from app.utils.errors import ProfileIsolated
 
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     pm.start_profile("account_a")
     session = pm._sessions["account_a"]
 
@@ -260,7 +260,7 @@ def test_stop_profile_keeps_lock_when_process_survives(pm, monkeypatch) -> None:
 # ---------------------------- P1：启动时清理残留锁 ----------------------------
 def test_stale_chrome_lockfile_is_removed(pm, monkeypatch) -> None:
     """硬杀后残留的 lockfile 会让新 Chrome 直接退出，启动前必须清掉。"""
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
     base = Path(pm.get_profile("account_a").user_data_path)
     (base / "lockfile").write_text("12345", encoding="utf-8")
     monkeypatch.setattr(pm, "_find_profile_process", lambda profile: None)

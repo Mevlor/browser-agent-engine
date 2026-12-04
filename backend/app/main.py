@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .api.routes import credentials, profiles, results, system, tasks, workflows
+from .api.routes import credentials, profiles, results, schedules, system, tasks, workflows
 from .core.config import Settings, load_settings
 from .core.engine import ENGINE_VERSION, BrowserAgentEngine
 from .core.signing import verify_path
@@ -32,6 +32,7 @@ from .utils.errors import (
     ProfileConflict,
     ProfileDisabled,
     ProfileInUse,
+    ScheduleNotFound,
     ProfileIsolated,
     ProfileNotFound,
     SchedulerDegraded,
@@ -74,7 +75,7 @@ class SpaStaticFiles(StaticFiles):
 
 #: 异常 -> HTTP 状态码
 ERROR_STATUS: tuple[tuple[tuple[type[Exception], ...], int], ...] = (
-    ((ProfileNotFound, WorkflowNotFound, TaskNotFound), 404),
+    ((ProfileNotFound, WorkflowNotFound, TaskNotFound, ScheduleNotFound), 404),
     (
         (
             ProfileConflict,
@@ -212,6 +213,7 @@ def create_app(
     app.include_router(results.router)
     app.include_router(system.router)
     app.include_router(credentials.router)
+    app.include_router(schedules.router)
 
     # 产物下载：StaticFiles 自带路径穿越防护
     app.mount("/files/downloads", StaticFiles(directory=str(settings.downloads_dir)), name="downloads")

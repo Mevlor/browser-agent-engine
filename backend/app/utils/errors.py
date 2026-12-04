@@ -94,6 +94,14 @@ class CredentialError(BrowserAgentError):
     """凭据库读写失败（代号非法、导入解析失败、文件损坏等）。"""
 
 
+class ScheduleNotFound(BrowserAgentError):
+    """计划任务不存在。"""
+
+
+class ScheduleInvalid(BrowserAgentError):
+    """计划任务参数非法（频率、时间格式、Workflow/Profile 缺失等）。"""
+
+
 class InspectError(BrowserAgentError):
     """页面结构检查失败（地址非法、打不开、脚本无返回）。"""
 

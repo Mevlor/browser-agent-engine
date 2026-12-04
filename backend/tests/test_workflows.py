@@ -285,7 +285,7 @@ def test_lib_module_change_reloads_dependent_workflows(tmp_settings, pm) -> None
     )
     registry = WorkflowRegistry(tmp_settings)
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
 
     assert executor.execute("account_a", "demo/lib_hot", {})["v"] == "v1"
 
@@ -328,7 +328,7 @@ def test_lib_change_with_older_mtime_still_reloads(tmp_settings, pm, monkeypatch
     )
     registry = WorkflowRegistry(tmp_settings)
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
 
     assert executor.execute("account_a", "demo/lib_old_mtime", {})["v"] == "v1"
 
@@ -368,8 +368,8 @@ def test_executor_runs_workflow_by_id_on_two_profiles(pm, tmp_settings) -> None:
     registry = WorkflowRegistry(tmp_settings)
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
 
-    make_profile(pm, "account_a", 9601)
-    make_profile(pm, "account_b", 9602)
+    make_profile(pm, "account_a", 29601)
+    make_profile(pm, "account_b", 29602)
 
     result_a = executor.execute("account_a", "ecommerce/by_id", {"url": "https://a.test"})
     result_b = executor.execute("account_b", "ecommerce/by_id", {"url": "https://b.test"})
@@ -385,7 +385,7 @@ def test_executor_applies_param_validation_and_defaults(pm, tmp_settings) -> Non
     make_workflow(root, "ecommerce/echo", params={"flag": {"type": "boolean", "default": True}})
     registry = WorkflowRegistry(tmp_settings)
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
-    make_profile(pm, "account_a", 9601)
+    make_profile(pm, "account_a", 29601)
 
     ctx = executor.create_context("t_echo", "account_a", {})
     result = executor.execute("account_a", "ecommerce/echo", {}, context=ctx)
@@ -398,7 +398,7 @@ def test_executor_applies_param_validation_and_defaults(pm, tmp_settings) -> Non
 
 def test_executor_requires_registry_for_workflow_id(pm, tmp_settings) -> None:
     executor = DrissionExecutor(pm, tmp_settings, lock_timeout=5)
-    make_profile(pm, "account_a", 9601)
+    make_profile(pm, "account_a", 29601)
     with pytest.raises(WorkflowLoadError):
         executor.execute("account_a", "ecommerce/whatever", {})
 
@@ -438,7 +438,7 @@ def test_entry_code_hot_reload(tmp_settings, pm) -> None:
     )
     registry = WorkflowRegistry(tmp_settings)
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
 
     assert executor.execute("account_a", "demo/code", {})["v"] == 1
 
@@ -464,7 +464,7 @@ def test_helper_module_hot_reload(tmp_settings, pm) -> None:
     )
     registry = WorkflowRegistry(tmp_settings)
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
 
     assert executor.execute("account_a", "demo/helper_hot", {})["v"] == 1
 
@@ -534,7 +534,7 @@ def test_wait_workflow_fails_on_unreachable_url(tmp_settings, pm) -> None:
 
     registry = WorkflowRegistry(tmp_settings, workflows_root=PROJECT_ROOT / "workflows")
     executor = DrissionExecutor(pm, tmp_settings, registry=registry, lock_timeout=5)
-    make_profile(pm, "account_a", 9701)
+    make_profile(pm, "account_a", 29701)
 
     with pytest.raises(WorkflowExecutionError) as exc:
         executor.execute("account_a", "utility/wait", {"seconds": 0, "url": "http://invalid.invalid"})

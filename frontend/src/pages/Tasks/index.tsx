@@ -66,7 +66,7 @@ export default function Tasks() {
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const pageSize = 10;
+  const [pageSize, setPageSize] = useState(20);
   const [drawerTask, setDrawerTask] = useState<string | null>(searchParams.get('task'));
 
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -96,7 +96,7 @@ export default function Tasks() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, page]);
+  }, [filters, page, pageSize]);
 
   const changeFilter = (patch: Partial<typeof filters>) => {
     setPage(1);
@@ -321,8 +321,12 @@ export default function Tasks() {
             current: page,
             pageSize,
             total,
-            showSizeChanger: false,
-            onChange: setPage,
+            showSizeChanger: true,
+            pageSizeOptions: [20, 50, 100],
+            onChange: (nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            },
             showTotal: (count) => `共 ${count} 个任务`,
           }}
           scroll={{ x: 1000 }}
