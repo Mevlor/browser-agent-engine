@@ -54,6 +54,24 @@ class Database:
             if columns and "max_runtime_seconds" not in columns:
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN max_runtime_seconds INTEGER")
 
+            # schedules：升级为 cron 驱动（mode + cron），旧数据回填
+            sched_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(schedules)")}
+            if sched_cols and "cron" not in sched_cols:
+                conn.exec_driver_sql("ALTER TABLE schedules ADD COLUMN cron TEXT NOT NULL DEFAULT ''")
+            if sched_cols and "mode" not in sched_cols:
+                conn.exec_driver_sql("ALTER TABLE schedules ADD COLUMN mode TEXT NOT NULL DEFAULT 'daily'")
+            if sched_cols:
+                conn.exec_driver_sql(
+                    "UPDATE schedules SET cron = '*/' || interval_minutes || ' * * * *', "
+                    "mode = 'minutely' WHERE schedule_type = 'interval' AND cron = ''"
+                )
+                conn.exec_driver_sql(
+                    "UPDATE schedules SET "
+                    "cron = CAST(substr(time_of_day, 4, 2) AS INTEGER) || ' ' || "
+                    "CAST(substr(time_of_day, 1, 2) AS INTEGER) || ' * * *', "
+                    "mode = 'daily' WHERE schedule_type = 'daily' AND cron = ''"
+                )
+
     @contextmanager
     def session(self) -> Iterator[Session]:
         session = self._session_factory()

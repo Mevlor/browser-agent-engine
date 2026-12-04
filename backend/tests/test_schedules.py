@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.managers.schedule_manager import ScheduleManager, next_daily_utc
+from app.managers.schedule_manager import ScheduleManager
+from app.utils.cron import CronError, describe_cron, next_cron_time
 from app.scheduler.schedule_runner import ScheduleRunner
 from app.utils.errors import ScheduleInvalid, ScheduleNotFound
 
@@ -34,27 +35,46 @@ def _add_workflow(root: Path, workflow_id: str) -> None:
     )
 
 
-# ---------------------------- 时间计算 ----------------------------
+# ---------------------------- cron 引擎 ----------------------------
 def _to_local(utc_naive: datetime) -> datetime:
     return utc_naive.replace(tzinfo=timezone.utc).astimezone()
 
 
-def test_next_daily_utc_same_day_and_next_day() -> None:
-    """与时区无关：本地 08:00 传入，09:00 应是当天，07:30 应是次日。"""
-    now_local = datetime(2026, 12, 4, 8, 0, 0)
+def test_cron_next_time_patterns() -> None:
+    now = datetime(2026, 12, 4, 8, 15, 0)  # 本地参考时刻
+    # 每 5 分钟：下一个整 5 分
+    assert next_cron_time("*/5 * * * *", now) == datetime(2026, 12, 4, 8, 20)
+    # 每 2 小时第 10 分
+    assert next_cron_time("10 */2 * * *", now) == datetime(2026, 12, 4, 10, 10)
+    # 每天 09:30：今天还没到
+    assert next_cron_time("30 9 * * *", now) == datetime(2026, 12, 4, 9, 30)
+    # 每天 07:30：今天已过，明天
+    assert next_cron_time("30 7 * * *", now) == datetime(2026, 12, 5, 7, 30)
+    # 每周一三五 0 点：2026-12-04 是周五 -> 当天 0 点已过，下一个是周一
+    monday = next_cron_time("0 0 * * 1,3,5", now)
+    assert (monday.weekday(), monday.hour, monday.minute) == (0, 0, 0)
+    # 月份模式：每年 1 月 1 日 0 点
+    assert next_cron_time("0 0 1 1 *", now) == datetime(2027, 1, 1, 0, 0)
 
-    same_day = _to_local(next_daily_utc("09:00", now_local))
-    assert (same_day.hour, same_day.minute) == (9, 0)
-    assert same_day.date() == now_local.date()
 
-    after = _to_local(next_daily_utc("07:30", now_local))
-    assert (after.hour, after.minute) == (7, 30)
-    assert (after.date() - now_local.date()).days == 1
+def test_cron_validation() -> None:
+    with pytest.raises(CronError):
+        next_cron_time("* * *", datetime(2026, 12, 4, 8, 0))
+    with pytest.raises(CronError):
+        next_cron_time("60 * * * *", datetime(2026, 12, 4, 8, 0))
+    with pytest.raises(CronError):
+        next_cron_time("*/0 * * * *", datetime(2026, 12, 4, 8, 0))
+    with pytest.raises(CronError):
+        next_cron_time("0 0 30 2 *", datetime(2026, 12, 4, 8, 0))  # 2 月 30 日不存在
 
-    with pytest.raises(ScheduleInvalid):
-        next_daily_utc("25:00", now_local)
-    with pytest.raises(ScheduleInvalid):
-        next_daily_utc("abc", now_local)
+
+def test_describe_cron() -> None:
+    assert describe_cron("*/5 * * * *") == "每 5 分钟"
+    assert describe_cron("10 */2 * * *") == "每 2 小时第 10 分"
+    assert describe_cron("30 9 * * *") == "每天 09:30"
+    assert describe_cron("30 9 * * 1,3") == "周一、周三 09:30"
+    assert describe_cron("0 0 * 1 *") == "1 月每天 00:00"
+    assert describe_cron("bad expr") == "bad expr"
 
 
 # ---------------------------- 管理器 ----------------------------
@@ -67,11 +87,28 @@ def test_create_interval_computes_next_run(manager) -> None:
     schedule = manager.create(
         {"workflow_id": "demo/a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 30}
     )
+    assert schedule["cron"] == "*/30 * * * *"
+    assert schedule["mode"] == "minutely"
     next_run = datetime.fromisoformat(schedule["next_run_at"].rstrip("Z"))
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    assert timedelta(minutes=29) <= next_run - now <= timedelta(minutes=31)
+    assert timedelta(0) < next_run - now <= timedelta(minutes=31)
+    assert next_run.minute % 30 == 0  # 对齐到 00/30 分
     assert schedule["name"]  # 没填名称自动生成
     assert schedule["enabled"] is True
+
+
+def test_create_with_cron_mode(manager) -> None:
+    schedule = manager.create(
+        {"workflow_id": "demo/a", "profile_id": "p1", "mode": "weekly", "cron": "30 9 * * 1,3"}
+    )
+    assert schedule["cron"] == "30 9 * * 1,3"
+    assert schedule["mode"] == "weekly"
+    local_next = _to_local(datetime.fromisoformat(schedule["next_run_at"].rstrip("Z")))
+    assert local_next.weekday() in (0, 2)  # 周一或周三
+    assert (local_next.hour, local_next.minute) == (9, 30)
+
+    with pytest.raises(ScheduleInvalid):
+        manager.create({"workflow_id": "a", "profile_id": "p1", "mode": "weekly", "cron": "bad"})
 
 
 def test_validation_and_not_found(manager) -> None:
@@ -81,6 +118,8 @@ def test_validation_and_not_found(manager) -> None:
         manager.create({"workflow_id": "a", "profile_id": "p1", "schedule_type": "cron"})
     with pytest.raises(ScheduleInvalid):
         manager.create({"workflow_id": "a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 0})
+    with pytest.raises(ScheduleInvalid):
+        manager.create({"workflow_id": "a", "profile_id": "p1", "mode": "bogus", "cron": "0 9 * * *"})
     with pytest.raises(ScheduleNotFound):
         manager.get("sch_missing")
     assert manager.delete("sch_missing") is False
@@ -100,6 +139,49 @@ def test_update_recomputes_next_run(manager) -> None:
     assert disabled["enabled"] is False
     same_next = manager.update(schedule["id"], {"enabled": False})["next_run_at"]
     assert same_next == disabled["next_run_at"]  # 停用不重算
+
+
+# ---------------------------- 旧库迁移 ----------------------------
+def test_legacy_schedule_rows_backfill_cron(tmp_path) -> None:
+    """旧版本库（无 cron/mode 列）升级后要能回填出可用的 cron。"""
+    from sqlalchemy import create_engine
+
+    from app.database.database import Database
+
+    db_path = tmp_path / "legacy.db"
+    engine = create_engine(f"sqlite:///{db_path.as_posix()}")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE schedules ("
+            "id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', workflow_id TEXT NOT NULL, "
+            "profile_id TEXT NOT NULL, params TEXT NOT NULL DEFAULT '{}', "
+            "schedule_type TEXT NOT NULL DEFAULT 'interval', interval_minutes INTEGER NOT NULL DEFAULT 60, "
+            "time_of_day TEXT NOT NULL DEFAULT '09:00', enabled INTEGER NOT NULL DEFAULT 1, "
+            "next_run_at DATETIME NOT NULL, last_run_at DATETIME, last_task_id TEXT, last_error TEXT, "
+            "created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"
+        )
+        for row_id, kind, minutes, hhmm in (
+            ("sch_a", "interval", 15, "09:00"),
+            ("sch_b", "daily", 60, "09:30"),
+        ):
+            conn.exec_driver_sql(
+                "INSERT INTO schedules (id, workflow_id, profile_id, params, schedule_type, "
+                "interval_minutes, time_of_day, enabled, next_run_at, created_at, updated_at) VALUES "
+                f"('{row_id}', 'demo/a', 'p1', '{{}}', '{kind}', {minutes}, '{hhmm}', 1, "
+                "'2026-12-04 00:00:00', '2026-12-04 00:00:00', '2026-12-04 00:00:00')"
+            )
+    engine.dispose()
+
+    db = Database(db_path)
+    db.init_schema()
+    try:
+        schedules = {item["id"]: item for item in ScheduleManager(db).list()}
+    finally:
+        db.dispose()
+    assert schedules["sch_a"]["cron"] == "*/15 * * * *"
+    assert schedules["sch_a"]["mode"] == "minutely"
+    assert schedules["sch_b"]["cron"] == "30 9 * * *"
+    assert schedules["sch_b"]["mode"] == "daily"
 
 
 # ---------------------------- 触发线程 ----------------------------
@@ -196,6 +278,23 @@ def test_schedule_api_roundtrip(client, tmp_settings) -> None:
     assert resp.status_code == 200
     task_id = resp.json()["task_id"]
     assert client.get(f"/api/tasks/{task_id}").status_code == 200
+
+    # cron 模式创建 + 非法 cron 400
+    resp = client.post(
+        "/api/schedules",
+        json={"workflow_id": "demo/sched", "profile_id": "sched_p", "mode": "weekly", "cron": "30 9 * * 1,3"},
+    )
+    assert resp.status_code == 201
+    weekly_id = resp.json()["schedule"]["id"]
+    assert resp.json()["schedule"]["cron"] == "30 9 * * 1,3"
+    assert resp.json()["schedule"]["mode"] == "weekly"
+    bad = client.post(
+        "/api/schedules",
+        json={"workflow_id": "demo/sched", "profile_id": "sched_p", "cron": "not a cron"},
+    )
+    assert bad.status_code == 400
+    assert "cron" in bad.json()["error"]["message"]
+    assert client.delete(f"/api/schedules/{weekly_id}").json()["deleted"] is True
 
     assert client.delete(f"/api/schedules/{schedule_id}").json()["deleted"] is True
     assert client.get("/api/schedules").json()["total"] == 0

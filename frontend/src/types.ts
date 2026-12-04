@@ -230,7 +230,10 @@ export interface ScheduleInfo {
   workflow_id: string;
   profile_id: string;
   params: Record<string, unknown>;
-  schedule_type: 'interval' | 'daily';
+  mode: 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
+  cron: string;
+  description: string;
+  schedule_type: 'interval' | 'daily' | 'cron';
   interval_minutes: number;
   time_of_day: string;
   enabled: boolean;

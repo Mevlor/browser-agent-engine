@@ -18,9 +18,13 @@ class ScheduleCreateRequest(BaseModel):
     workflow_id: str = Field(..., description="Workflow ID")
     profile_id: str = Field(..., description="Profile ID")
     params: dict[str, Any] = Field(default_factory=dict)
-    schedule_type: str = Field(default="interval", description="interval 或 daily")
+    #: 编辑器模式：minutely/hourly/daily/weekly/monthly/cron（只影响回显）
+    mode: str | None = None
+    #: cron 表达式（5 字段：分 时 日 月 周），优先于旧的 interval/daily 字段
+    cron: str | None = None
+    schedule_type: str = Field(default="interval", description="旧字段：interval 或 daily")
     interval_minutes: int = Field(default=60, ge=1, le=10080)
-    time_of_day: str = Field(default="09:00", description="每天 HH:MM（本地时间）")
+    time_of_day: str = Field(default="09:00", description="旧字段：每天 HH:MM（本地时间）")
     enabled: bool = True
 
 
@@ -29,6 +33,8 @@ class ScheduleUpdateRequest(BaseModel):
     workflow_id: str | None = None
     profile_id: str | None = None
     params: dict[str, Any] | None = None
+    mode: str | None = None
+    cron: str | None = None
     schedule_type: str | None = None
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)
     time_of_day: str | None = None

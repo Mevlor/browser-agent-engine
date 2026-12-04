@@ -105,10 +105,13 @@ class ScheduleRecord(Base):
     workflow_id: Mapped[str] = mapped_column(String(128), nullable=False)
     profile_id: Mapped[str] = mapped_column(String(64), nullable=False)
     params: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
-    #: interval（每 N 分钟）或 daily（每天 HH:MM）
+    #: interval（每 N 分钟）或 daily（每天 HH:MM）——历史字段，展示与兼容用
     schedule_type: Mapped[str] = mapped_column(String(16), default="interval", nullable=False)
     interval_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
     time_of_day: Mapped[str] = mapped_column(String(5), default="09:00", nullable=False)
+    #: 频率模式（minutely/hourly/daily/weekly/monthly/cron）与 cron 表达式（真实调度来源）
+    mode: Mapped[str] = mapped_column(String(16), default="daily", nullable=False)
+    cron: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     next_run_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

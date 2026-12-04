@@ -180,9 +180,8 @@ export const api = {
     workflow_id: string;
     profile_id: string;
     params: Record<string, unknown>;
-    schedule_type: 'interval' | 'daily';
-    interval_minutes: number;
-    time_of_day: string;
+    mode?: string;
+    cron?: string;
     enabled: boolean;
   }): Promise<ScheduleInfo> => (await http.post('/schedules', payload)).data.schedule,
   updateSchedule: async (
@@ -192,9 +191,8 @@ export const api = {
       workflow_id: string;
       profile_id: string;
       params: Record<string, unknown>;
-      schedule_type: 'interval' | 'daily';
-      interval_minutes: number;
-      time_of_day: string;
+      mode: string;
+      cron: string;
       enabled: boolean;
     }>,
   ): Promise<ScheduleInfo> => (await http.put(`/schedules/${id}`, payload)).data.schedule,

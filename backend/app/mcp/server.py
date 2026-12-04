@@ -342,17 +342,30 @@ def list_schedules() -> list[dict[str, Any]]:
 def create_schedule(
     workflow_id: Annotated[str, Field(description="要运行的 Workflow ID")],
     profile_id: Annotated[str, Field(description="用哪个 Profile 运行")],
-    schedule_type: Annotated[str, Field(description="interval（每 N 分钟）或 daily（每天 HH:MM）")] = "daily",
+    cron: Annotated[
+        str | None,
+        Field(description="cron 表达式（5 字段：分 时 日 月 周），如 '0 9 * * *' 每天 9 点"),
+    ] = None,
+    mode: Annotated[
+        str | None,
+        Field(description="频率模式（minutely/hourly/daily/weekly/monthly/cron），仅回显用"),
+    ] = None,
+    schedule_type: Annotated[str, Field(description="旧参数：interval（每 N 分钟）或 daily（每天 HH:MM）")] = "daily",
     interval_minutes: Annotated[int, Field(description="interval 模式：间隔分钟数（1-10080）")] = 60,
     time_of_day: Annotated[str, Field(description="daily 模式：本地时间 HH:MM")] = "09:00",
     params: Annotated[dict[str, Any] | None, Field(description="任务参数")] = None,
     name: Annotated[str | None, Field(description="计划名称，不填自动生成")] = None,
 ) -> dict[str, Any]:
-    """创建计划任务：到点自动提交一次 Workflow 任务。"""
+    """创建计划任务：到点自动提交一次 Workflow 任务。
+
+    优先用 cron 表达复杂周期；不传 cron 时按 interval/daily 旧参数换算。
+    """
     schedule = get_engine_ref().create_schedule(
         {
             "workflow_id": workflow_id,
             "profile_id": profile_id,
+            "cron": cron,
+            "mode": mode,
             "schedule_type": schedule_type,
             "interval_minutes": interval_minutes,
             "time_of_day": time_of_day,
@@ -368,7 +381,9 @@ def update_schedule(
     schedule_id: Annotated[str, Field(description="计划任务 ID")],
     enabled: Annotated[bool | None, Field(description="启用/停用")] = None,
     params: Annotated[dict[str, Any] | None, Field(description="新的任务参数")] = None,
-    schedule_type: Annotated[str | None, Field(description="interval 或 daily")] = None,
+    cron: Annotated[str | None, Field(description="新的 cron 表达式（5 字段）")] = None,
+    mode: Annotated[str | None, Field(description="频率模式（minutely/hourly/daily/weekly/monthly/cron）")] = None,
+    schedule_type: Annotated[str | None, Field(description="旧参数：interval 或 daily")] = None,
     interval_minutes: Annotated[int | None, Field(description="interval 模式间隔分钟数")] = None,
     time_of_day: Annotated[str | None, Field(description="daily 模式 HH:MM")] = None,
     name: Annotated[str | None, Field(description="计划名称")] = None,
@@ -379,6 +394,8 @@ def update_schedule(
         for key, value in {
             "enabled": enabled,
             "params": params,
+            "cron": cron,
+            "mode": mode,
             "schedule_type": schedule_type,
             "interval_minutes": interval_minutes,
             "time_of_day": time_of_day,

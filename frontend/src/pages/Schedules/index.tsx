@@ -1,8 +1,9 @@
 import {
-  App as AntdApp,
   Alert,
+  App as AntdApp,
   Button,
   Card,
+  Checkbox,
   Form,
   Input,
   InputNumber,
@@ -26,15 +27,99 @@ import { usePolling } from '../../hooks/usePolling';
 import type { Profile, ScheduleInfo, WorkflowInfo } from '../../types';
 import { formatTime } from '../../utils/format';
 
+type Mode = 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
+
 interface FormValues {
   name?: string;
   workflow_id: string;
   profile_id: string;
-  mode: 'interval' | 'daily';
-  interval_minutes: number;
-  time_of_day: string;
+  mode: Mode;
+  minute_interval: number;
+  hour_interval: number;
+  hour: number;
+  minute: number;
+  weekdays: number[];
+  month: number;
+  cron: string;
   params: string;
   enabled: boolean;
+}
+
+const MODE_OPTIONS: { value: Mode; label: string }[] = [
+  { value: 'minutely', label: '每分' },
+  { value: 'hourly', label: '每时' },
+  { value: 'daily', label: '每天' },
+  { value: 'weekly', label: '每周' },
+  { value: 'monthly', label: '月份' },
+  { value: 'cron', label: '高级' },
+];
+
+const WEEKDAY_OPTIONS = [
+  { label: '周一', value: 1 },
+  { label: '周二', value: 2 },
+  { label: '周三', value: 3 },
+  { label: '周四', value: 4 },
+  { label: '周五', value: 5 },
+  { label: '周六', value: 6 },
+  { label: '周日', value: 0 },
+];
+
+const pad = (value: number) => String(value).padStart(2, '0');
+
+/** 六种模式编译成 cron（后端以 cron 为准，mode 只决定回显）。 */
+function buildCron(values: FormValues): string {
+  const minute = pad(values.minute ?? 0);
+  const hour = pad(values.hour ?? 0);
+  const days = (values.weekdays || []).join(',');
+  switch (values.mode) {
+    case 'minutely':
+      return `*/${Math.max(1, values.minute_interval || 1)} * * * *`;
+    case 'hourly':
+      return `${minute} */${Math.max(1, values.hour_interval || 1)} * * *`;
+    case 'daily':
+      return `${minute} ${hour} * * *`;
+    case 'weekly':
+      return `${minute} ${hour} * * ${days || '*'}`;
+    case 'monthly':
+      return `${minute} ${hour} * ${values.month || 1} ${days || '*'}`;
+    default:
+      return (values.cron || '').trim();
+  }
+}
+
+/** 把已有 cron 还原成表单字段；认不出的模式落到「高级」。 */
+function parseCron(cron: string): Partial<FormValues> {
+  const parts = (cron || '').trim().split(/\s+/);
+  if (parts.length !== 5) return { mode: 'cron', cron };
+  const [mi, ho, dom, mon, dow] = parts;
+  const num = (text: string) => (/^\d+$/.test(text) ? Number(text) : null);
+  const step = (text: string) => (/^\*\/\d+$/.test(text) ? Number(text.slice(2)) : null);
+
+  if (step(mi) !== null && ho === '*' && dom === '*' && mon === '*' && dow === '*') {
+    return { mode: 'minutely', minute_interval: step(mi)! };
+  }
+  if (num(mi) !== null && step(ho) !== null && dom === '*' && mon === '*' && dow === '*') {
+    return { mode: 'hourly', minute: num(mi)!, hour_interval: step(ho)! };
+  }
+  if (num(mi) !== null && num(ho) !== null && dom === '*' && mon === '*') {
+    if (dow === '*') return { mode: 'daily', hour: num(ho)!, minute: num(mi)! };
+    if (/^[\d,]+$/.test(dow)) {
+      return { mode: 'weekly', hour: num(ho)!, minute: num(mi)!, weekdays: dow.split(',').map(Number) };
+    }
+    return { mode: 'cron', cron };
+  }
+  if (num(mi) !== null && num(ho) !== null && dom === '*' && num(mon) !== null) {
+    if (dow === '*' || /^[\d,]+$/.test(dow)) {
+      return {
+        mode: 'monthly',
+        hour: num(ho)!,
+        minute: num(mi)!,
+        month: num(mon)!,
+        weekdays: dow === '*' ? [] : dow.split(',').map(Number),
+      };
+    }
+  }
+  return { mode: 'cron', cron };
 }
 
 export default function Schedules() {
@@ -48,7 +133,13 @@ export default function Schedules() {
   const [editing, setEditing] = useState<ScheduleInfo | null>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm<FormValues>();
-  const mode = Form.useWatch('mode', form);
+  const mode = Form.useWatch('mode', form) ?? 'daily';
+  const weekdays = Form.useWatch('weekdays', form) ?? [];
+  const minuteValue = Form.useWatch('minute', form) ?? 0;
+  const hourValue = Form.useWatch('hour', form) ?? 0;
+  const monthValue = Form.useWatch('month', form) ?? 1;
+  const minuteInterval = Form.useWatch('minute_interval', form) ?? 1;
+  const hourInterval = Form.useWatch('hour_interval', form) ?? 1;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -82,8 +173,13 @@ export default function Schedules() {
       workflow_id: undefined as unknown as string,
       profile_id: undefined as unknown as string,
       mode: 'daily',
-      interval_minutes: 60,
-      time_of_day: '09:00',
+      minute_interval: 1,
+      hour_interval: 1,
+      hour: 9,
+      minute: 0,
+      weekdays: [],
+      month: 1,
+      cron: '',
       params: '{}',
       enabled: true,
     });
@@ -96,9 +192,13 @@ export default function Schedules() {
       name: record.name,
       workflow_id: record.workflow_id,
       profile_id: record.profile_id,
-      mode: record.schedule_type,
-      interval_minutes: record.interval_minutes,
-      time_of_day: record.time_of_day,
+      minute_interval: 1,
+      hour_interval: 1,
+      hour: 0,
+      minute: 0,
+      weekdays: [],
+      month: 1,
+      ...parseCron(record.cron),
       params: JSON.stringify(record.params, null, 2),
       enabled: record.enabled,
     });
@@ -119,9 +219,8 @@ export default function Schedules() {
       workflow_id: values.workflow_id,
       profile_id: values.profile_id,
       params,
-      schedule_type: values.mode,
-      interval_minutes: values.interval_minutes,
-      time_of_day: values.time_of_day,
+      mode: values.mode,
+      cron: buildCron(values),
       enabled: values.enabled,
     };
     setSaving(true);
@@ -162,8 +261,22 @@ export default function Schedules() {
     }
   };
 
-  const frequency = (record: ScheduleInfo) =>
-    record.schedule_type === 'daily' ? `每天 ${record.time_of_day}` : `每 ${record.interval_minutes} 分钟`;
+  const hint = () => {
+    switch (mode) {
+      case 'minutely':
+        return `每间隔 ${minuteInterval} 分钟执行，建议填写 60 的公约数`;
+      case 'hourly':
+        return `每间隔 ${hourInterval} 个小时，在第 ${minuteValue} 分钟执行`;
+      case 'daily':
+        return `每天的 ${hourValue} 时 ${minuteValue} 分执行`;
+      case 'weekly':
+        return weekdays.length ? `每周的指定日 ${hourValue}:${pad(minuteValue)} 执行` : '请选择星期几';
+      case 'monthly':
+        return `${monthValue} 月的${weekdays.length ? '每周指定日' : '每天'} ${hourValue} 时 ${minuteValue} 分执行`;
+      default:
+        return '可通过 Crontab 表达式定制更高级的计划周期';
+    }
+  };
 
   const columns: ColumnsType<ScheduleInfo> = [
     {
@@ -180,7 +293,7 @@ export default function Schedules() {
     },
     {
       title: 'Workflow / Profile',
-      width: 220,
+      width: 200,
       render: (_, record) => (
         <Space direction="vertical" size={0}>
           <Typography.Text>{workflowName(record.workflow_id) || record.workflow_id}</Typography.Text>
@@ -190,17 +303,26 @@ export default function Schedules() {
         </Space>
       ),
     },
-    { title: '频率', width: 130, render: (_, record) => <Tag>{frequency(record)}</Tag> },
+    {
+      title: '频率',
+      dataIndex: 'description',
+      width: 170,
+      render: (value: string, record) => (
+        <Tooltip title={`cron: ${record.cron}`}>
+          <Tag>{value || record.cron}</Tag>
+        </Tooltip>
+      ),
+    },
     {
       title: '下次运行',
       dataIndex: 'next_run_at',
-      width: 150,
+      width: 140,
       render: (value: string | null, record) =>
         record.enabled ? formatTime(value) : <Typography.Text type="secondary">已停用</Typography.Text>,
     },
     {
       title: '上次运行',
-      width: 190,
+      width: 180,
       render: (_, record) =>
         record.last_run_at ? (
           <Space direction="vertical" size={0}>
@@ -223,14 +345,14 @@ export default function Schedules() {
     },
     {
       title: '启用',
-      width: 80,
+      width: 70,
       render: (_, record) => (
         <Switch size="small" checked={record.enabled} onChange={(checked) => void toggle(record, checked)} />
       ),
     },
     {
       title: '操作',
-      width: 180,
+      width: 170,
       render: (_, record) => (
         <Space size={4}>
           <Button size="small" type="link" onClick={() => void runNow(record)}>
@@ -256,13 +378,24 @@ export default function Schedules() {
     },
   ];
 
+  const timeFields = (
+    <Space size={12}>
+      <Form.Item name="hour" label="小时" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
+        <InputNumber min={0} max={23} style={{ width: 110 }} />
+      </Form.Item>
+      <Form.Item name="minute" label="分钟" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
+        <InputNumber min={0} max={59} style={{ width: 110 }} />
+      </Form.Item>
+    </Space>
+  );
+
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Alert
         type="info"
         showIcon
         message="计划任务到点自动提交 Workflow 任务，走与手动提交相同的队列、并发与超时约束"
-        description="间隔模式从保存时刻起算；每天模式按本机本地时间。「立即运行」只跑一次，不影响下次运行时间。"
+        description="时间按本机本地时区解释；「立即运行」只跑一次，不影响下次运行时间。"
       />
       <Card
         size="small"
@@ -284,7 +417,7 @@ export default function Schedules() {
         onOk={save}
         okText="保存"
         confirmLoading={saving}
-        width={620}
+        width={640}
         destroyOnHidden
       >
         <Form form={form} layout="vertical">
@@ -311,38 +444,80 @@ export default function Schedules() {
               }))}
             />
           </Form.Item>
+
           <Form.Item name="mode" label="频率">
-            <Radio.Group
-              optionType="button"
-              options={[
-                { value: 'daily', label: '每天固定时刻' },
-                { value: 'interval', label: '按间隔' },
-              ]}
-            />
+            <Radio.Group optionType="button" options={MODE_OPTIONS} />
           </Form.Item>
-          {mode === 'daily' && (
+
+          {mode === 'minutely' && (
+            <Form.Item name="minute_interval" label="分钟" rules={[{ required: true }]}>
+              <InputNumber min={1} max={59} style={{ width: 200 }} addonAfter="分钟" />
+            </Form.Item>
+          )}
+          {mode === 'hourly' && (
+            <Space size={12} style={{ width: '100%' }}>
+              <Form.Item name="hour_interval" label="小时" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
+                <InputNumber min={1} max={23} style={{ width: 110 }} />
+              </Form.Item>
+              <Form.Item name="minute" label="分钟" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
+                <InputNumber min={0} max={59} style={{ width: 110 }} />
+              </Form.Item>
+            </Space>
+          )}
+          {mode === 'daily' && timeFields}
+          {mode === 'weekly' && (
+            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Form.Item
+                name="weekdays"
+                label="星期"
+                rules={[
+                  {
+                    validator: (_, value: number[]) =>
+                      value?.length ? Promise.resolve() : Promise.reject(new Error('至少选择一天')),
+                  },
+                ]}
+                style={{ marginBottom: 0 }}
+              >
+                <Checkbox.Group options={WEEKDAY_OPTIONS} />
+              </Form.Item>
+              {timeFields}
+            </Space>
+          )}
+          {mode === 'monthly' && (
+            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Form.Item name="month" label="月份" rules={[{ required: true }]} style={{ marginBottom: 0 }}>
+                <InputNumber min={1} max={12} style={{ width: 110 }} addonAfter="月" />
+              </Form.Item>
+              <Form.Item name="weekdays" label="星期（不选=该月每天）" style={{ marginBottom: 0 }}>
+                <Checkbox.Group options={WEEKDAY_OPTIONS} />
+              </Form.Item>
+              {timeFields}
+            </Space>
+          )}
+          {mode === 'cron' && (
             <Form.Item
-              name="time_of_day"
-              label="每天几点（本地时间）"
+              name="cron"
+              label="时间表达式"
               rules={[
-                { required: true, message: '请填时间' },
-                { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式 HH:MM，如 09:30' },
+                { required: true, message: '请输入 cron 表达式' },
+                {
+                  validator: (_, value: string) =>
+                    (value || '').trim().split(/\s+/).length === 5
+                      ? Promise.resolve()
+                      : Promise.reject(new Error('需要 5 个字段：分 时 日 月 周，如 0 9 * * 1-5')),
+                },
               ]}
             >
-              <Input style={{ width: 160 }} placeholder="09:30" />
+              <Input placeholder="请输入时间表达式，如 0 9 * * 1-5" />
             </Form.Item>
           )}
-          {mode === 'interval' && (
-            <Form.Item name="interval_minutes" label="每多少分钟运行一次" rules={[{ required: true }]}>
-              <InputNumber min={1} max={10080} style={{ width: 200 }} addonAfter="分钟" />
-            </Form.Item>
-          )}
-          <Form.Item
-            name="params"
-            label="任务参数（JSON）"
-            rules={[{ required: true, message: '至少填 {}' }]}
-          >
-            <Input.TextArea rows={5} style={{ fontFamily: 'Consolas, monospace', fontSize: 12 }} />
+
+          <Typography.Paragraph type="secondary" style={{ marginTop: -4, marginBottom: 12 }}>
+            {hint()}
+          </Typography.Paragraph>
+
+          <Form.Item name="params" label="任务参数（JSON）" rules={[{ required: true, message: '至少填 {}' }]}>
+            <Input.TextArea rows={4} style={{ fontFamily: 'Consolas, monospace', fontSize: 12 }} />
           </Form.Item>
           <Form.Item name="enabled" label="启用" valuePropName="checked">
             <Switch />

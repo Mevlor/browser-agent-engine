@@ -1,23 +1,27 @@
-"""计划任务：按间隔或每天固定时刻自动提交 Workflow。
+"""计划任务：按 cron 表达式自动提交 Workflow。
+
+频率的「真实来源」是 cron 表达式（mode 只决定编辑器回显哪种表单）；
+旧的 interval/daily 入参与字段保留兼容（MCP 老调用方、历史数据）。
 
 时间口径：库里统一存 UTC 无时区（与任务表一致），对外序列化带 Z 后缀，
-前端按本地时区展示；「每天 HH:MM」按本机本地时区解释。
+前端按本地时区展示；cron 按本机本地时区解释。
 """
 
 from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import select
 
 from ..database.database import Database
 from ..database.models import ScheduleRecord, utcnow
+from ..utils.cron import CronError, describe_cron, next_cron_time
 from ..utils.errors import ScheduleInvalid, ScheduleNotFound
 
-SCHEDULE_TYPES = ("interval", "daily")
+MODES = ("minutely", "hourly", "daily", "weekly", "monthly", "cron")
 
 
 def utcnow_naive() -> datetime:
@@ -40,16 +44,6 @@ def _parse_hhmm(text: str) -> tuple[int, int]:
     return hour, minute
 
 
-def next_daily_utc(time_of_day: str, now_local: datetime | None = None) -> datetime:
-    """下一个 HH:MM（本地时区）对应的 UTC 无时区值，严格晚于当前时刻。"""
-    hour, minute = _parse_hhmm(time_of_day)
-    now = now_local or datetime.now()
-    candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= now:
-        candidate += timedelta(days=1)
-    return candidate.astimezone(timezone.utc).replace(tzinfo=None)
-
-
 def _to_dict(record: ScheduleRecord) -> dict[str, Any]:
     return {
         "id": record.id,
@@ -57,6 +51,10 @@ def _to_dict(record: ScheduleRecord) -> dict[str, Any]:
         "workflow_id": record.workflow_id,
         "profile_id": record.profile_id,
         "params": json.loads(record.params or "{}"),
+        "mode": record.mode,
+        "cron": record.cron,
+        "description": describe_cron(record.cron),
+        # 历史字段：与 cron 同步，供旧客户端/旧脚本使用
         "schedule_type": record.schedule_type,
         "interval_minutes": record.interval_minutes,
         "time_of_day": record.time_of_day,
@@ -96,48 +94,84 @@ class ScheduleManager:
             ).all()
             return [_to_dict(r) for r in records]
 
-    # ---------------------------- 写入 ----------------------------
+    # ---------------------------- 频率解析 ----------------------------
+    @staticmethod
+    def _cron_from_legacy(payload: dict[str, Any]) -> tuple[str, str]:
+        legacy_type = payload.get("schedule_type") or "interval"
+        if legacy_type not in ("interval", "daily"):
+            raise ScheduleInvalid("schedule_type 必须是 interval 或 daily；复杂周期请用 cron")
+        if legacy_type == "daily":
+            hour, minute = _parse_hhmm(payload.get("time_of_day") or "09:00")
+            return "daily", f"{minute} {hour} * * *"
+        minutes_raw = payload.get("interval_minutes")
+        minutes = 60 if minutes_raw is None else int(minutes_raw)
+        if not (1 <= minutes <= 10080):
+            raise ScheduleInvalid("interval_minutes 必须在 1-10080 之间（最长 7 天）")
+        return "minutely", f"*/{minutes} * * * *"
+
+    @classmethod
+    def _resolve_frequency(cls, payload: dict[str, Any]) -> tuple[str, str]:
+        """返回 (mode, cron)：显式 cron 优先，否则兼容旧的 interval/daily。"""
+        cron = str(payload.get("cron") or "").strip()
+        mode = str(payload.get("mode") or "").strip()
+        if cron:
+            if mode and mode not in MODES:
+                raise ScheduleInvalid(f"mode 必须是 {'/'.join(MODES)}")
+            return mode or "cron", cron
+        legacy_mode, legacy_cron = cls._cron_from_legacy(payload)
+        return mode or legacy_mode, legacy_cron
+
+    @staticmethod
+    def _compute_next(cron: str) -> datetime:
+        try:
+            local_next = next_cron_time(cron)
+        except CronError as exc:
+            raise ScheduleInvalid(str(exc)) from exc
+        return local_next.astimezone(timezone.utc).replace(tzinfo=None)
+
+    @staticmethod
+    def _sync_legacy(record: ScheduleRecord, cron: str, mode: str) -> None:
+        """把历史字段同步成与 cron 一致，旧客户端读 schedule_type 不懵。"""
+        if mode == "minutely" and cron.startswith("*/"):
+            step = cron.split()[0][2:]
+            record.schedule_type = "interval"
+            record.interval_minutes = int(step) if step.isdigit() else 60
+        elif mode == "daily":
+            parts = cron.split()
+            if len(parts) == 5 and parts[0].isdigit() and parts[1].isdigit():
+                record.schedule_type = "daily"
+                record.time_of_day = f"{int(parts[1]):02d}:{int(parts[0]):02d}"
+            else:
+                record.schedule_type = "cron"
+        else:
+            record.schedule_type = "cron"
+
     @staticmethod
     def _validate(payload: dict[str, Any]) -> None:
         if not str(payload.get("workflow_id") or "").strip():
             raise ScheduleInvalid("workflow_id 不能为空")
         if not str(payload.get("profile_id") or "").strip():
             raise ScheduleInvalid("profile_id 不能为空")
-        schedule_type = payload.get("schedule_type") or "interval"
-        if schedule_type not in SCHEDULE_TYPES:
-            raise ScheduleInvalid(f"schedule_type 必须是 {'/'.join(SCHEDULE_TYPES)}")
-        if schedule_type == "interval":
-            minutes = int(payload.get("interval_minutes") or 0)
-            if not (1 <= minutes <= 10080):
-                raise ScheduleInvalid("interval_minutes 必须在 1-10080 之间（最长 7 天）")
-        else:
-            _parse_hhmm(payload.get("time_of_day") or "")
         params = payload.get("params")
         if params is not None and not isinstance(params, dict):
             raise ScheduleInvalid("params 必须是对象")
 
-    @staticmethod
-    def _compute_next(payload: dict[str, Any], base: datetime | None = None) -> datetime:
-        if (payload.get("schedule_type") or "interval") == "daily":
-            return next_daily_utc(payload.get("time_of_day") or "09:00")
-        minutes = int(payload.get("interval_minutes") or 60)
-        return (base or utcnow_naive()) + timedelta(minutes=minutes)
-
+    # ---------------------------- 写入 ----------------------------
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate(payload)
-        schedule_type = payload.get("schedule_type") or "interval"
+        mode, cron = self._resolve_frequency(payload)
         record = ScheduleRecord(
             id=f"sch_{uuid.uuid4().hex[:10]}",
             name=str(payload.get("name") or "").strip() or f"{payload['profile_id']} · {payload['workflow_id']}",
             workflow_id=str(payload["workflow_id"]).strip(),
             profile_id=str(payload["profile_id"]).strip(),
             params=json.dumps(payload.get("params") or {}, ensure_ascii=False),
-            schedule_type=schedule_type,
-            interval_minutes=int(payload.get("interval_minutes") or 60),
-            time_of_day=str(payload.get("time_of_day") or "09:00"),
+            mode=mode,
+            cron=cron,
             enabled=bool(payload.get("enabled", True)),
-            next_run_at=self._compute_next(payload),
+            next_run_at=self._compute_next(cron),
         )
+        self._sync_legacy(record, cron, mode)
         with self.db.session() as session:
             session.add(record)
             session.commit()
@@ -149,24 +183,34 @@ class ScheduleManager:
             record = session.get(ScheduleRecord, schedule_id)
             if record is None:
                 raise ScheduleNotFound(schedule_id)
-            merged = _to_dict(record)
-            merged.update({k: v for k, v in patch.items() if v is not None})
-            self._validate(merged)
-            schedule_changed = any(
-                patch.get(key) is not None
-                for key in ("schedule_type", "interval_minutes", "time_of_day")
-            )
+            legacy_keys = {"schedule_type", "interval_minutes", "time_of_day"}
+            if patch.get("cron"):
+                mode = patch.get("mode") or record.mode or "cron"
+                cron = str(patch["cron"]).strip()
+            elif legacy_keys & set(patch):
+                merged = _to_dict(record)
+                merged.update({k: v for k, v in patch.items() if v is not None})
+                mode, cron = self._cron_from_legacy(merged)
+            else:
+                mode, cron = record.mode, record.cron
+            if mode not in MODES:
+                raise ScheduleInvalid(f"mode 必须是 {'/'.join(MODES)}")
+
             was_enabled = record.enabled
-            for key in ("name", "workflow_id", "profile_id", "schedule_type", "interval_minutes", "time_of_day"):
+            for key in ("name", "workflow_id", "profile_id"):
                 if patch.get(key) is not None:
                     setattr(record, key, patch[key])
             if patch.get("params") is not None:
                 record.params = json.dumps(patch["params"], ensure_ascii=False)
             if patch.get("enabled") is not None:
                 record.enabled = bool(patch["enabled"])
-            if schedule_changed or (patch.get("enabled") and not was_enabled):
+            frequency_changed = cron != record.cron
+            record.mode = mode
+            record.cron = cron
+            self._sync_legacy(record, cron, mode)
+            if frequency_changed or (patch.get("enabled") and not was_enabled):
                 # 频率变了或重新启用：从现在起重新计算下一次，避免补跑一堆历史
-                record.next_run_at = self._compute_next(_to_dict(record))
+                record.next_run_at = self._compute_next(cron)
             record.updated_at = utcnow()
             session.commit()
             session.refresh(record)
@@ -198,6 +242,6 @@ class ScheduleManager:
             record.last_task_id = task_id
             record.last_error = error
             if advance:
-                record.next_run_at = self._compute_next(_to_dict(record), base=record.last_run_at)
+                record.next_run_at = self._compute_next(record.cron)
             record.updated_at = utcnow()
             session.commit()
