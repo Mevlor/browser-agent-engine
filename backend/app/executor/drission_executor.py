@@ -24,6 +24,9 @@ from ..utils.errors import TaskCancelled, WorkflowExecutionError, WorkflowLoadEr
 from ..utils.labels import profile_label, workflow_label
 from ..utils.paths import ensure_dir, is_within
 from .failure_context import capture_failure
+from .print_route import bind as bind_print
+from .print_route import install as install_print_route
+from .print_route import unbind as unbind_print
 
 WorkflowCallable = Callable[[Any, dict[str, Any], "TaskContext"], Any]
 
@@ -139,6 +142,8 @@ class DrissionExecutor:
             float(lock_timeout) if lock_timeout is not None else float(settings.scheduler.default_timeout)
         )
         self._log = logger.bind(module="executor")
+        # Workflow 的 print 默认进任务日志：进程内包装一次，线程级归属
+        install_print_route()
 
     def create_context(
         self,
@@ -223,7 +228,12 @@ class DrissionExecutor:
 
         try:
             context.check_cancelled()
-            result = workflow(tab, params, context)
+            # Workflow（含其 import 的 helper 模块）里的 print 进任务日志
+            bind_print(lambda message: context.log(message))
+            try:
+                result = workflow(tab, params, context)
+            finally:
+                unbind_print()
             context.check_cancelled()
         except TaskCancelled:
             context.log("任务被取消", "WARNING")

@@ -91,6 +91,9 @@ def execute(tab, params, context):
 | `context.download_dir` | 产物目录（Path），产物只能写这里 |
 | `context.add_file(path)` | 登记产物，路径必须在 `download_dir` 内 |
 | `context.screenshot(tab, name="screenshot")` | 保存截图，返回路径 |
+
+**`print` 兼容**：Workflow（含其 import 的 helper 模块）里的 `print(...)` 会自动写入任务日志（INFO 级），
+不用为了记日志改写代码；需要 WARNING / ERROR 级别时才用 `context.log(msg, level)`。
 | `context.params` / `context.task_id` / `context.profile_id` | 上下文信息 |
 
 ## 6. Tab 用法与可用命令（DrissionPage 4.1.1.4）

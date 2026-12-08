@@ -50,6 +50,50 @@ def test_context_carries_profile_name(pm, executor) -> None:
     assert missing.profile_name == ""
 
 
+def test_workflow_print_goes_to_task_log(pm, executor) -> None:
+    """Workflow 里的 print 应进任务日志，而不是丢在服务端 stdout。"""
+    make_profile(pm, "account_a", 9501)
+
+    def workflow(tab, params, context):
+        print("导出开始", params["n"])
+        print("共", params["n"], "行", sep=" ")
+        context.log("context 也照常可用")
+        return {"success": True}
+
+    ctx = executor.create_context("task_print", "account_a", {"n": 12}, "demo/print")
+    executor.execute("account_a", workflow, {"n": 12}, context=ctx)
+    assert any("导出开始 12" in line for line in ctx.log_lines)
+    assert any("共 12 行" in line for line in ctx.log_lines)
+    assert any("context 也照常可用" in line for line in ctx.log_lines)
+
+
+def test_print_outside_workflow_still_goes_to_stdout(pm, executor, capsys) -> None:
+    """未绑定任务的线程（服务自身 / pytest）print 行为不变。"""
+    make_profile(pm, "account_a", 9501)
+    ctx = executor.create_context("task_outside", "account_a", {}, "demo/outside")
+
+    print("outside-call")
+    assert "outside-call" in capsys.readouterr().out
+    assert all("outside-call" not in line for line in ctx.log_lines)
+
+
+def test_print_binding_is_thread_local() -> None:
+    """print 归属按线程隔离：别的线程的 print 不能串进当前任务的日志。"""
+    import threading
+
+    from app.executor.print_route import bind, unbind
+
+    captured: list[str] = []
+    bind(captured.append)
+    try:
+        worker = threading.Thread(target=lambda: print("from-worker"))
+        worker.start()
+        worker.join()
+    finally:
+        unbind()
+    assert captured == []
+
+
 def test_non_dict_result_is_wrapped(pm, executor) -> None:
     make_profile(pm, "account_a", 9501)
 
