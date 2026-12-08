@@ -38,6 +38,18 @@ def test_execute_success(pm, executor, tmp_settings) -> None:
     ].browser.tabs
 
 
+def test_context_carries_profile_name(pm, executor) -> None:
+    """Workflow 通过 context 能拿到 Profile 显示名（供日志/产物命名）。"""
+    make_profile(pm, "account_a", 9501, name="店铺A主账号")
+    ctx = executor.create_context("task_name", "account_a", {}, "demo/x")
+    assert ctx.profile_id == "account_a"
+    assert ctx.profile_name == "店铺A主账号"
+
+    # Profile 不存在时不应拦住任务创建，名称为空串
+    missing = executor.create_context("task_missing", "no_such_profile", {}, "demo/x")
+    assert missing.profile_name == ""
+
+
 def test_non_dict_result_is_wrapped(pm, executor) -> None:
     make_profile(pm, "account_a", 9501)
 

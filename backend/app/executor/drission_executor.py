@@ -40,6 +40,8 @@ class TaskContext:
     params: dict[str, Any]
     download_dir: Path
     screenshot_dir: Path
+    #: Profile 显示名称（取自引擎配置，仅供日志/产物命名；缺失时为空串）
+    profile_name: str = ""
     workflow_id: str | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event)
     files: list[str] = field(default_factory=list)
@@ -145,12 +147,17 @@ class DrissionExecutor:
         params: dict[str, Any],
         workflow_id: str | None = None,
     ) -> TaskContext:
+        try:
+            profile_name = self._pm.get_profile(profile_id).name
+        except Exception:  # 配置缺失不能拦住任务创建，名称只是展示用
+            profile_name = ""
         return TaskContext(
             task_id=task_id,
             profile_id=profile_id,
             params=dict(params),
             download_dir=ensure_dir(self._settings.downloads_dir / task_id),
             screenshot_dir=ensure_dir(self._settings.screenshots_dir / task_id),
+            profile_name=profile_name,
             workflow_id=workflow_id,
         )
 

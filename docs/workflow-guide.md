@@ -82,6 +82,9 @@ def execute(tab, params, context):
 
 | 成员 | 行为 |
 |---|---|
+| `context.profile_id` | 当前 Profile 的引擎 ID（如 `account_a`） |
+| `context.profile_name` | Profile 显示名（可能为空串，仅建议用于日志/产物命名） |
+| `context.task_id` / `context.workflow_id` | 当前任务 / Workflow ID |
 | `context.log(msg, level="INFO")` | 写任务日志，level 可为 `INFO` / `WARNING` / `ERROR` |
 | `context.check_cancelled()` | 任务被取消时抛异常。**循环与长等待里必须定期调用** |
 | `context.heartbeat(extend=None)` | 上报“仍在推进”，把超时死线往后推一个窗口。长任务每处理完一批调一次 |
