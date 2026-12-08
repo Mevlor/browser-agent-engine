@@ -90,26 +90,127 @@ def execute(tab, params, context):
 | `context.screenshot(tab, name="screenshot")` | 保存截图，返回路径 |
 | `context.params` / `context.task_id` / `context.profile_id` | 上下文信息 |
 
-## 6. Tab 用法与常见坑
+## 6. Tab 用法与可用命令（DrissionPage 4.1.1.4）
 
-```python
-tab.get(url)                      # 返回 False 表示加载失败，**不抛异常**
-tab.ele("xpath://button", timeout=15)     # 找元素，超时抛异常
-tab.eles("css:table tr")                  # 找多个
-tab.wait.doc_loaded(timeout=30)           # 等文档加载
-tab.wait.eles_loaded("xpath://table", timeout=30)
-tab.run_js(script, as_expr=True)          # 必须 as_expr=True 才有返回值
-tab.get_screenshot(path=...)
-```
+**版本锁定**：引擎固定使用 DrissionPage **4.1.1.4**。下面是从该版本反射出的可用命令清单——
+**只能用这些**，表里没有的方法/属性一律不存在。写 Selenium、Playwright 或旧版 DrissionPage 的写法
+会直接 `AttributeError`，**不要凭记忆补 API**（本机也可通过 MCP 资源 `workflow://guide` 读到这里）。
 
-必须遵守：
+`tab` 是 ChromiumTab 实例，`elem` 是 ChromiumElement 实例。
+
+### 6.1 tab 命令
+
+| 命令 | 说明 |
+|---|---|
+| `get(self, url, show_errmsg=False, retry=None, interval=None, timeout=None)` | 打开网页；**失败返回 False，不抛异常**，必须显式判断 |
+| `ele(self, locator, index=1, timeout=None)` | 找第一个匹配元素；**index 从 1 开始**；找不到超时抛异常 |
+| `eles(self, locator, timeout=None)` | 找全部匹配元素，返回 list（可能为空） |
+| `s_ele(self, locator=None, index=1, timeout=None)` | 同 ele，但找不到返回 None 不抛异常 |
+| `run_js(self, script, *args, as_expr=False, timeout=None)` | 执行 JS；**要返回值必须 as_expr=True** |
+| `run_js_loaded(self, script, *args, as_expr=False, timeout=None)` | 等文档加载后执行 JS |
+| `get_screenshot(self, path=None, name=None, as_bytes=None, as_base64=None, full_page=False, left_top=None, right_bottom=None)` | 截图；full_page=True 整页 |
+| `refresh(self, ignore_cache=False)` | 刷新 |
+| `back(self, steps=1)` | 后退 |
+| `forward(self, steps=1)` | 前进 |
+| `close(self, others=False)` | 关闭当前标签页 |
+| `cookies(self, all_domains=False, all_info=False)` | 读 cookies |
+| `handle_alert(self, accept=True, send=None, timeout=None, next_one=False)` | 处理 alert / confirm / prompt |
+| `wait（属性）` | 等待器对象，见 6.2 |
+| `scroll（属性）` | 滚动单位：scroll.down(n) / scroll.to_bottom() 等 |
+| `set（属性）` | 设置单位 |
+| `states（属性）` | 状态：states.is_loading / is_alive 等 |
+| `timeout（属性）` | 元素查找默认超时（秒），可直接赋值 |
+| `html（属性）` | 当前页面 HTML 源码（属性） |
+| `title（属性）` | 当前页面标题（属性） |
+| `url（属性）` | 当前页面 URL（属性） |
+| `browser（属性）` | 所属浏览器对象，见 6.4 |
+
+其余可用（不展开）：`tab.active_ele`, `tab.add_ele`, `tab.remove_ele`, `tab.clear_cache`, `tab.stop_loading`, `tab.load_mode`, `tab.get_frame`, `tab.get_frames`, `tab.download`, `tab.download_path`, `tab.json`, `tab.listen`, `tab.console`, `tab.run_cdp`, `tab.run_async_js`, `tab.session_storage`, `tab.local_storage`, `tab.user_agent`, `tab.tab_id`。
+
+### 6.2 tab.wait 等待器
+
+`tab.wait.doc_loaded(...)`, `tab.wait.eles_loaded(...)`, `tab.wait.ele_displayed(...)`, `tab.wait.ele_hidden(...)`, `tab.wait.ele_deleted(...)`, `tab.wait.url_change(...)`, `tab.wait.title_change(...)`, `tab.wait.download_begin(...)`, `tab.wait.downloads_done(...)`, `tab.wait.alert_closed(...)`, `tab.wait.load_start(...)`
+
+### 6.3 elem 命令
+
+| 命令 | 说明 |
+|---|---|
+| `click（属性）` | 点击（属性式调用：elem.click() 可用） |
+| `input(self, vals, clear=False, by_js=False)` | 输入文本；**clear 默认 False = 追加**，替换必须 clear=True |
+| `clear(self, by_js=False)` | 清空输入框 |
+| `hover(self, offset_x=None, offset_y=None)` | 悬停 |
+| `drag(self, offset_x=0, offset_y=0, duration=0.5)` | 相对拖动 |
+| `drag_to(self, ele_or_loc, duration=0.5)` | 拖到目标元素 |
+| `focus(self)` | 聚焦 |
+| `check(self, uncheck=False, by_js=False)` | 勾选 / 反选（uncheck=True） |
+| `ele(self, locator, index=1, timeout=None)` | 在元素内继续找子元素 |
+| `eles(self, locator, timeout=None)` | 在元素内找全部子元素 |
+| `parent(self, level_or_loc=1, index=1, timeout=0)` | 定位父级 |
+| `child(self, locator='', index=1, timeout=None, ele_only=True)` | 定位子级 |
+| `next(self, locator='', index=1, timeout=None, ele_only=True)` | 定位后一个兄弟 |
+| `prev(self, locator='', index=1, timeout=None, ele_only=True)` | 定位前一个兄弟 |
+| `attr(self, name)` | 取属性值：elem.attr('href') |
+| `attrs（属性）` | 全部属性 dict（属性） |
+| `text（属性）` | 文本内容（**属性**，不是方法） |
+| `texts(self, text_node_only=False)` | 含子节点文本 list |
+| `value（属性）` | 表单值（属性） |
+| `html（属性）` | 元素 outerHTML（属性） |
+| `inner_html（属性）` | 元素 innerHTML（属性） |
+| `run_js(self, script, *args, as_expr=False, timeout=None)` | 在该元素上下文执行 JS |
+| `get_screenshot(self, path=None, name=None, as_bytes=None, as_base64=None, scroll_to_center=True)` | 元素截图 |
+| `scroll（属性）` | 元素滚动单位 |
+| `select（属性）` | 下拉框操作：elem.select.by_text / by_value（属性） |
+| `states（属性）` | 状态：states.is_displayed / is_enabled / is_checked（**属性，不是方法调用**） |
+| `style(self, style, pseudo_ele='')` | 计算样式 |
+| `tag（属性）` | 标签名（属性） |
+| `rect（属性）` | 位置尺寸（属性） |
+
+其余可用（不展开）：`elem.after`, `elem.before`, `elem.east`, `elem.west`, `elem.north`, `elem.south`, `elem.over`, `elem.sr`, `elem.pseudo`, `elem.src`, `elem.link`, `elem.property`, `elem.css_path`, `elem.xpath`, `elem.offset`, `elem.remove_attr`。
+
+### 6.4 tab.browser（标签页管理）
+
+| 命令 | 说明 |
+|---|---|
+| `new_tab(self, url=None, new_window=False, background=False, new_context=False)` | 开新标签页：**tab 上没有 new_tab，用 tab.browser.new_tab(url)** |
+| `get_tab(self, id_or_num=None, title=None, url=None, tab_type='page')` | 按标题/URL/序号取标签页 |
+| `latest_tab（属性）` | 最新标签页（属性） |
+| `tabs_count（属性）` | 标签页数量 |
+| `close_tabs(self, tabs_or_ids, others=False)` | 批量关闭 |
+| `activate_tab(self, id_ind_tab)` | 激活标签 |
+
+**禁止** `tab.browser.quit()` —— 浏览器生命周期由引擎管理。
+
+### 6.5 locator 写法（ele / eles / 等待器统一）
+
+| 写法 | 含义 |
+|---|---|
+| `"xpath://button[text()='导出']"` / `"xpath=..."` | XPath |
+| `"css:table tr"` / `"css=..."` | CSS 选择器 |
+| `"tag:tr"` / `"t:tr"` | 标签名 |
+| `"text=订单导出"` | 精确文本 |
+| `"text:导出"` / `"text^=导出"` / `"text$=导出"` | 包含 / 开头 / 结尾 |
+| `"@id=submit"` / `"@class:btn"` / `"@@id=form@@class=main"` | 属性匹配（多属性用 `@@`） |
+| `"#app"` / `".list-item"` | id / class 简写 |
+
+### 6.6 不存在的方法（写了必报错）
+
+`locator`、`find_element`、`find_elements`、`query_selector`、`query_selector_all`、
+`wait_for_selector`、`wait_for_load_state`、`text_content`、`inner_text`、`send_keys`、
+`is_displayed()`、`is_enabled()`、`is_checked()`（用 `elem.states.is_displayed` 等**属性**）、
+`implicitly_wait`、`execute_script`（用 `run_js`）、`switch_to`、`window_handles`、
+`tab.new_tab`（用 `tab.browser.new_tab`）。
+
+### 6.7 必须遵守
 
 1. **`tab.get(url)` 失败返回 False**，必须显式判断并 raise，否则失败会被当成成功。
 2. **`run_js` 必须传 `as_expr=True`**，否则脚本被包成 `function(){}` 且没有 return，永远拿到 `None`。
-3. **选择器**：优先 `id` / `name` / `data-*` / `aria-label` / 文字定位；禁止 `//div[3]/div[2]` 这类位置路径；哈希 class（`css-xxx`、`sc-xxx`、长随机串）不能全等匹配。
-4. **iframe 里的元素**找不到时，先切 frame 再定位。
-5. 弹窗、遮挡会让点击失败：点击前确认元素可见可点，必要时先滚动。
-6. 同目录可以放 `helper.py` 等辅助模块，`from helper import xxx` 可用；不同 Workflow 的同名模块互不污染。
+3. **`ele(locator, index=1)` 的 index 从 1 开始**，不是 0。
+4. **`elem.input(vals, clear=False)` 默认追加**，要替换先 `clear=True`。
+5. **`elem.text` / `elem.value` / `elem.html` 是属性**，不要加括号。
+6. **选择器**：优先 `id` / `name` / `data-*` / `aria-label` / 文字定位；禁止 `//div[3]/div[2]` 这类位置路径；哈希 class（`css-xxx`、`sc-xxx`、长随机串）不能全等匹配。
+7. **iframe 里的元素**找不到时，先切 frame 再定位。
+8. 弹窗、遮挡会让点击失败：点击前确认元素可见可点，必要时先滚动。
+9. 同目录可以放 `helper.py` 等辅助模块，`from helper import xxx` 可用；不同 Workflow 的同名模块互不污染。
 
 ## 7. 时间与取消
 
