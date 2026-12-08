@@ -10,7 +10,10 @@ router = APIRouter(prefix="/api/tasks", tags=["result"])
 
 @router.get("/{task_id}/result")
 def get_task_result(task_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
-    return {"success": True, **engine.get_task_result(task_id)}
+    # 任务结果里的 success 描述「任务是否成功」，与接口层 success（调用是否成功）语义不同，改名避免覆盖
+    payload = engine.get_task_result(task_id)
+    task_success = payload.pop("success", None)
+    return {"success": True, "task_success": task_success, **payload}
 
 
 @router.get("/{task_id}/logs")

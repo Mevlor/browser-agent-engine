@@ -14,7 +14,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
@@ -25,6 +25,7 @@ import type { Profile } from '../../types';
 export default function Profiles() {
   const { message } = AntdApp.useApp();
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const loadSeq = useRef(0);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -37,13 +38,15 @@ export default function Profiles() {
   const [editForm] = Form.useForm<{ name: string; port: number; enabled: boolean }>();
 
   const load = async () => {
+    const seq = ++loadSeq.current;
     try {
       // 服务端分页：只取当前页，列表再大也不会拖垮接口
       const result = await api.listProfiles({ limit: pageSize, offset: (page - 1) * pageSize });
+      if (seq !== loadSeq.current) return;
       setProfiles(result.items);
       setTotal(result.total);
     } catch (exc) {
-      message.error(extractError(exc));
+      if (seq === loadSeq.current) message.error(extractError(exc));
     }
   };
 
@@ -76,7 +79,12 @@ export default function Profiles() {
 
   const handleEdit = async () => {
     if (!editTarget) return;
-    const values = await editForm.validateFields();
+    let values: { name: string; port: number; enabled: boolean };
+    try {
+      values = await editForm.validateFields();
+    } catch {
+      return;
+    }
     setSavingEdit(true);
     try {
       await api.updateProfile(editTarget.id, values);
@@ -91,7 +99,12 @@ export default function Profiles() {
   };
 
   const handleCreate = async () => {
-    const values = await form.validateFields();
+    let values: { id: string; name?: string; port: number };
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
     setCreating(true);
     try {
       await api.createProfile({ id: values.id, name: values.name ?? '', port: values.port });

@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 import secrets
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -26,6 +27,7 @@ from .utils.errors import (
     BrowserAgentError,
     BrowserStartError,
     ConfigError,
+    CredentialNotFound,
     EngineAlreadyRunning,
     PortAlreadyInUse,
     ProfileAlreadyExists,
@@ -75,7 +77,7 @@ class SpaStaticFiles(StaticFiles):
 
 #: 异常 -> HTTP 状态码
 ERROR_STATUS: tuple[tuple[tuple[type[Exception], ...], int], ...] = (
-    ((ProfileNotFound, WorkflowNotFound, TaskNotFound, ScheduleNotFound), 404),
+    ((ProfileNotFound, WorkflowNotFound, TaskNotFound, ScheduleNotFound, CredentialNotFound), 404),
     (
         (
             ProfileConflict,
@@ -193,6 +195,8 @@ def create_app(
                 or path.startswith("/api/")
                 or path == "/mcp"
                 or path.startswith("/mcp/")
+                # 文档会暴露完整 API Schema，配置令牌后同样需要鉴权
+                or path in ("/docs", "/openapi.json", "/redoc")
             )
             if protected and not secrets.compare_digest(_provided_token(request), token):
                 return _unauthorized()
@@ -253,6 +257,29 @@ def create_app(
                 "success": False,
                 "error": {"type": "ValidationError", "message": "请求数据校验失败", "fields": exc.errors()},
             },
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_request_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        """FastAPI 请求体校验（Query/Body/Path）走统一信封，前端能显示字段级原因。"""
+        fields = [
+            {
+                "loc": list(error.get("loc", [])),
+                "msg": error.get("msg", ""),
+                "type": error.get("type", ""),
+            }
+            for error in exc.errors()
+        ]
+        first = fields[0] if fields else None
+        message = "请求数据校验失败"
+        if first:
+            where = ".".join(str(part) for part in first["loc"] if part not in ("body", "query", "path"))
+            message = f"请求数据校验失败: {where or '-'} {first['msg']}"
+        return JSONResponse(
+            status_code=422,
+            content={"success": False, "error": {"type": "ValidationError", "message": message, "fields": fields}},
         )
 
     @app.exception_handler(StarletteHTTPException)

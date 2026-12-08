@@ -13,6 +13,7 @@ from typing import Any
 from loguru import logger
 
 from ..managers.schedule_manager import ScheduleManager
+from ..utils.errors import SchedulerDegraded, SchedulerNotRunning, SchedulerPaused
 
 
 class ScheduleRunner:
@@ -25,6 +26,8 @@ class ScheduleRunner:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._log = logger.bind(module="schedule")
+        #: 调度器临时不可用导致跳过的计划（只打一条日志，恢复后自动补跑）
+        self._deferred: set[str] = set()
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -47,8 +50,16 @@ class ScheduleRunner:
             try:
                 task = self._submit(schedule["profile_id"], schedule["workflow_id"], schedule["params"])
                 self._manager.mark_run(schedule["id"], task_id=getattr(task, "id", None))
+                self._deferred.discard(schedule["id"])
                 self._log.info(f"计划触发 {schedule['id']}（{schedule['name']}）-> 任务 {getattr(task, 'id', None)}")
+            except (SchedulerPaused, SchedulerDegraded, SchedulerNotRunning) as exc:
+                # 调度器临时不可用（暂停/降级/重启窗口）：不推进下次时间，恢复后补跑
+                if schedule["id"] not in self._deferred:
+                    self._deferred.add(schedule["id"])
+                    self._log.warning(f"计划 {schedule['id']} 到点但调度器不可用（{exc}），恢复后补跑")
+                continue
             except Exception as exc:
+                # 业务性失败（Workflow/Profile 不存在、参数非法）：记录并推进，避免每轮重试
                 self._manager.mark_run(schedule["id"], error=f"{type(exc).__name__}: {exc}")
                 self._log.warning(f"计划触发失败 {schedule['id']}: {exc}")
             fired += 1

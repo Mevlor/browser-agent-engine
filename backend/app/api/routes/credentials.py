@@ -7,9 +7,13 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ...managers.credential_store import CredentialStore
+from ...utils.errors import CredentialError, CredentialNotFound
 from ..dependencies import get_engine
 
 router = APIRouter(prefix="/api/credentials", tags=["credentials"])
+
+#: 导入文件上限：防止大文件全量读入内存
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
 
 
 def get_store(request: Request) -> CredentialStore:
@@ -55,8 +59,9 @@ def upsert_credential(
 
 @router.delete("/{alias}")
 def delete_credential(alias: str, store: CredentialStore = Depends(get_store)) -> dict:
-    deleted = store.delete(alias)
-    return {"success": True, "deleted": deleted}
+    if not store.delete(alias):
+        raise CredentialNotFound(alias)
+    return {"success": True, "deleted": True}
 
 
 @router.get("/template")
@@ -74,6 +79,8 @@ def download_template(store: CredentialStore = Depends(get_store)) -> Response:
 async def import_preview(file: UploadFile = File(...), store: CredentialStore = Depends(get_store)) -> dict:
     """解析上传的 Excel/CSV，暂存并返回掩码预览（值不回显）。"""
     data = await file.read()
+    if len(data) > MAX_IMPORT_BYTES:
+        raise CredentialError(f"导入文件过大（上限 {MAX_IMPORT_BYTES // (1024 * 1024)}MB）")
     rows = store.parse_rows(file.filename or "", data)
     return {"success": True, **store.stage(rows)}
 

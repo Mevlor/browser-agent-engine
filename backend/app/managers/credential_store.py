@@ -13,6 +13,7 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -37,10 +38,15 @@ def _now() -> str:
 class CredentialStore:
     """凭据存取（写值不回显）。文件结构：{alias: {"updated_at": ..., "fields": {...}}}"""
 
+    #: 导入预览暂存上限：同时最多保留 3 份，10 分钟未确认自动失效（内存里是明文，不能无限驻留）
+    MAX_STAGED = 3
+    STAGE_TTL_SECONDS = 600
+
     def __init__(self, path: Path | str):
         self.path = Path(path)
         self._lock = threading.RLock()
         self._staged: dict[str, list[dict]] = {}  # 导入预览暂存：import_id -> rows
+        self._staged_at: dict[str, float] = {}  # import_id -> monotonic 时间戳
 
     # ---------------------------- 文件读写 ----------------------------
     def _read(self) -> dict[str, Any]:
@@ -184,7 +190,13 @@ class CredentialStore:
         """暂存解析结果并生成掩码预览。值不进预览。"""
         import_id = uuid.uuid4().hex[:12]
         with self._lock:
+            self._purge_staged()
+            while len(self._staged) >= self.MAX_STAGED:
+                oldest = min(self._staged_at, key=self._staged_at.get)
+                self._staged.pop(oldest, None)
+                self._staged_at.pop(oldest, None)
             self._staged[import_id] = rows
+            self._staged_at[import_id] = time.monotonic()
             existing = set(self._read().keys())
             preview = [
                 {
@@ -197,10 +209,24 @@ class CredentialStore:
             ]
         return {"import_id": import_id, "rows": preview, "total": len(rows)}
 
+    def _purge_staged(self) -> None:
+        """清掉过期暂存（调用方需持锁）。"""
+        now = time.monotonic()
+        expired = [
+            import_id
+            for import_id, created in self._staged_at.items()
+            if now - created > self.STAGE_TTL_SECONDS
+        ]
+        for import_id in expired:
+            self._staged.pop(import_id, None)
+            self._staged_at.pop(import_id, None)
+
     def apply_staged(self, import_id: str, *, overwrite: bool) -> dict:
         """落库导入。同名代号：overwrite=True 整条覆盖，否则跳过。"""
         with self._lock:
+            self._purge_staged()
             rows = self._staged.pop(import_id, None)
+            self._staged_at.pop(import_id, None)
             if rows is None:
                 raise CredentialError("导入已过期，请重新上传")
             data = self._read()

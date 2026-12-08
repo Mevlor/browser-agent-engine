@@ -7,6 +7,7 @@ import {
   Drawer,
   Empty,
   Image,
+  Popconfirm,
   Space,
   Table,
   Tabs,
@@ -14,7 +15,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../api/client';
 import { NameId } from './NameId';
@@ -62,20 +63,25 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
   const [logs, setLogs] = useState<TaskLog[]>([]);
   const [result, setResult] = useState<TaskResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadSeq = useRef(0);
 
   const load = async () => {
     if (!taskId) return;
+    const seq = ++loadSeq.current;
     try {
       const current = await api.getTask(taskId);
+      if (seq !== loadSeq.current) return; // 已切到别的任务，丢弃旧响应
       setTask(current);
       const currentLogs = await api.taskLogs(taskId);
+      if (seq !== loadSeq.current) return;
       setLogs(currentLogs);
       if (isTerminal(current.status)) {
-        setResult(await api.taskResult(taskId));
+        const nextResult = await api.taskResult(taskId);
+        if (seq === loadSeq.current) setResult(nextResult);
       }
-      setError(null);
+      if (seq === loadSeq.current) setError(null);
     } catch (exc) {
-      setError(extractError(exc));
+      if (seq === loadSeq.current) setError(extractError(exc));
     }
   };
 
@@ -121,9 +127,14 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
             刷新
           </Button>
           {task && !isTerminal(task.status) && (
-            <Button size="small" danger onClick={() => act('cancel')}>
-              取消
-            </Button>
+            <Popconfirm
+              title="取消后任务会被终止，且不可恢复。确定取消？"
+              onConfirm={() => act('cancel')}
+            >
+              <Button size="small" danger>
+                取消
+              </Button>
+            </Popconfirm>
           )}
           {task && isTerminal(task.status) && (
             <Button size="small" onClick={() => act('retry')}>
@@ -222,7 +233,16 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                       <Typography.Title level={5} style={{ margin: 0 }}>
                         下载文件
                       </Typography.Title>
-                      <Button size="small" onClick={() => window.open(api.taskArchiveUrl(task.id), '_blank')}>
+                      <Button
+                        size="small"
+                        onClick={async () => {
+                          try {
+                            await api.downloadTaskArchive(task.id);
+                          } catch (error) {
+                            message.error(extractError(error));
+                          }
+                        }}
+                      >
                         打包下载
                       </Button>
                     </Space>

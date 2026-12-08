@@ -91,6 +91,8 @@ export interface TaskResult {
   task_id: string;
   status: TaskStatus;
   success: boolean;
+  /** 任务本身是否成功（与接口层 success 区分） */
+  task_success: boolean | null;
   result: Record<string, unknown> | null;
   error: string | null;
   error_type: string | null;

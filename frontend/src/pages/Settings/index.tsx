@@ -110,7 +110,12 @@ export default function Settings() {
   }, []);
 
   const save = async () => {
-    const values = await form.validateFields();
+    let values;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
     setSaving(true);
     try {
       const result = await api.updateSettings(values);
@@ -128,14 +133,14 @@ export default function Settings() {
     setTokenBusy(true);
     try {
       const result = await api.updateSettings({ auth_token: next });
-      if (next) {
-        localStorage.setItem('ba_token', next);
-      } else {
-        localStorage.removeItem('ba_token');
-      }
+      // 不立刻切换本地令牌：服务端运行时仍用旧值，立即切换会导致全站 401
       setLastResult(result);
       setSettings(result.settings);
-      message.success(next ? '令牌已保存，重启服务后生效' : '令牌已清除，重启服务后生效');
+      message.success(
+        next
+          ? '令牌已保存，重启服务后生效；重启后若提示令牌无效，按弹窗输入新令牌即可'
+          : '令牌已清除，重启服务后生效',
+      );
     } catch (exc) {
       message.error(extractError(exc));
     } finally {

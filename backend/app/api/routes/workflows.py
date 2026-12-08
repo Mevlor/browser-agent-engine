@@ -59,7 +59,7 @@ async def import_workflow(
         chunks.append(chunk)
 
     data = b"".join(chunks)
-    workflow = engine.import_workflow(data, file.filename or "")
+    workflow = engine.import_workflow(data, file.filename or "", check_write_enabled=False)
     return {"success": True, "workflow": workflow}
 
 

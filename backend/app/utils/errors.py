@@ -94,6 +94,10 @@ class CredentialError(BrowserAgentError):
     """凭据库读写失败（代号非法、导入解析失败、文件损坏等）。"""
 
 
+class CredentialNotFound(BrowserAgentError):
+    """凭据代号不存在。"""
+
+
 class ScheduleNotFound(BrowserAgentError):
     """计划任务不存在。"""
 

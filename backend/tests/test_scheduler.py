@@ -723,6 +723,49 @@ def test_manifest_max_runtime_applies(tmp_settings, build_env, pm) -> None:
     wait_for(lambda: _terminal(env, from_manifest.id) and _terminal(env, explicit.id), timeout=10)
 
 
+def test_timeout_error_path_marks_timeout_not_failure(build_env, pm, monkeypatch) -> None:
+    """非协作式超时：执行体以异常退出时也必须判 TIMEOUT，不能被记成 FAILED 触发重跑。"""
+    from app.utils.errors import WorkflowExecutionError
+
+    env = build_env(grace=5.0, abandon_after=5.0)
+    make_profile(pm, "account_a", 29701)
+    make_workflow(
+        env.settings.workflows_dir,
+        "demo/any",
+        workflow_id="demo/any",
+        code="def execute(tab, params, context):\n    return {'success': True}\n",
+    )
+    env.registry.scan_workflows()
+
+    def fake_execute(profile_id, workflow_id, params, context=None):
+        # 模拟：Timer 已判定超时，随后浏览器被强杀、执行体抛异常返回
+        env.scheduler._running[context.task_id].timed_out = True
+        raise WorkflowExecutionError("浏览器连接已断开", error_type="TargetClosed")
+
+    monkeypatch.setattr(env.executor, "execute", fake_execute)
+    task = env.scheduler.submit("account_a", "demo/any", {}, timeout=30)
+    final = wait_for(lambda: _terminal(env, task.id), timeout=10)
+    assert final.status == TaskStatus.TIMEOUT
+
+
+def test_cancel_finished_task_raises_state_error(build_env, pm) -> None:
+    """取消已结束的任务必须报状态错误（API 409），不能静默返回 200。"""
+    env = build_env()
+    make_profile(pm, "account_a", 29702)
+    make_workflow(
+        env.settings.workflows_dir,
+        "demo/instant",
+        workflow_id="demo/instant",
+        code="def execute(tab, params, context):\n    return {'success': True}\n",
+    )
+    env.registry.scan_workflows()
+    task = env.scheduler.submit("account_a", "demo/instant", {}, timeout=10)
+    wait_for(lambda: _terminal(env, task.id), timeout=10)
+
+    with pytest.raises(TaskStateError):
+        env.scheduler.cancel(task.id)
+
+
 def test_force_restart_browser_when_probe_fails(
     tmp_settings, build_env, pm, monkeypatch
 ) -> None:

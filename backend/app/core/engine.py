@@ -91,6 +91,7 @@ class BrowserAgentEngine:
         self._instance_lock: FileLock | None = None
         self._cleanup_stop = threading.Event()
         self._cleanup_thread: threading.Thread | None = None
+        self._cleanup_lock = threading.Lock()
         self._schedule_runner: "ScheduleRunner | None" = None
         #: Workflow 写入串行化：快照/写入/回滚不能交错
         self._workflow_write_lock = threading.Lock()
@@ -163,6 +164,20 @@ class BrowserAgentEngine:
         except Exception:
             # 启动失败必须释放实例锁，否则同机无法重新启动服务
             try:
+                self.scheduler.stop(cancel_running=True, timeout=5)
+            except Exception:
+                pass
+            try:
+                if self._schedule_runner is not None:
+                    self._schedule_runner.stop()
+                    self._schedule_runner = None
+                self._cleanup_stop.set()
+                if self._cleanup_thread is not None:
+                    self._cleanup_thread.join(timeout=3)
+                    self._cleanup_thread = None
+            except Exception:
+                pass
+            try:
                 lock.release()
             except Exception:
                 pass
@@ -208,6 +223,10 @@ class BrowserAgentEngine:
 
     def _cleanup_once(self, trigger: str) -> dict[str, Any]:
         """执行一次清理并记录结果，便于在系统状态里看到「上次/下次清理」。"""
+        with self._cleanup_lock:
+            return self._cleanup_once_locked(trigger)
+
+    def _cleanup_once_locked(self, trigger: str) -> dict[str, Any]:
         started = datetime.now(timezone.utc)
         try:
             result = cleanup_artifacts(self.settings, self.tm)
@@ -296,15 +315,22 @@ class BrowserAgentEngine:
     def set_workflow_enabled(self, workflow_id: str, enabled: bool) -> dict[str, Any]:
         return self._workflow_dict(self.registry.set_enabled(workflow_id, enabled))
 
-    def import_workflow(self, data: bytes, filename: str = "") -> dict[str, Any]:
-        target = import_workflow_zip(data, self.registry.root, filename=filename)
-        self.registry.scan_workflows()
+    def import_workflow(
+        self, data: bytes, filename: str = "", *, check_write_enabled: bool = True
+    ) -> dict[str, Any]:
+        """导入 ZIP。导入即落盘可执行代码，MCP（AI）通道必须过写门禁；管理后台放行。"""
+        with self._workflow_write_lock:
+            if check_write_enabled:
+                self._ensure_write_enabled()
+            target = import_workflow_zip(data, self.registry.root, filename=filename)
+            self.registry.scan_workflows()
         info = self.registry.get_workflow(target.manifest.id, target.manifest.version)
         self._log.info(f"导入 Workflow: {info.id}@{info.version} -> {info.path}")
         return self._workflow_dict(info)
 
     def rescan_workflows(self) -> list[dict[str, Any]]:
-        infos = self.registry.scan_workflows()
+        with self._workflow_write_lock:
+            infos = self.registry.scan_workflows()
         self._log.info(f"重新扫描 Workflow: {len(infos)} 个")
         return [self._workflow_dict(info) for info in infos]
 
@@ -724,6 +750,9 @@ class BrowserAgentEngine:
         return self.schedule_manager.create(payload)
 
     def update_schedule(self, schedule_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        for key, label in (("workflow_id", "Workflow"), ("profile_id", "Profile")):
+            if patch.get(key) is not None and not str(patch[key]).strip():
+                raise ScheduleInvalid(f"{label} 不能为空")
         if patch.get("workflow_id"):
             self.registry.get_workflow(str(patch["workflow_id"]))
         if patch.get("profile_id"):

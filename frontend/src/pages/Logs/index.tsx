@@ -14,7 +14,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
@@ -48,12 +48,16 @@ const FILE_COLUMNS: ColumnsType<Artifact> = [
 export default function Logs() {
   const { message } = AntdApp.useApp();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [taskId, setTaskId] = useState<string | undefined>(searchParams.get('task') ?? undefined);
+  const initialTask = searchParams.get('task');
+  const [taskId, setTaskId] = useState<string | undefined>(
+    initialTask && initialTask !== 'undefined' ? initialTask : undefined,
+  );
   const [options, setOptions] = useState<Task[]>([]);
   const [task, setTask] = useState<Task | null>(null);
   const [logs, setLogs] = useState<TaskLog[]>([]);
   const [result, setResult] = useState<TaskResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadSeq = useRef(0);
 
   useEffect(() => {
     api
@@ -65,14 +69,21 @@ export default function Logs() {
 
   const load = async () => {
     if (!taskId) return;
+    const seq = ++loadSeq.current;
     try {
       const current = await api.getTask(taskId);
+      if (seq !== loadSeq.current) return; // 已切到别的任务，丢弃旧响应
       setTask(current);
-      setLogs(await api.taskLogs(taskId));
-      if (isTerminal(current.status)) setResult(await api.taskResult(taskId));
-      setError(null);
+      const nextLogs = await api.taskLogs(taskId);
+      if (seq !== loadSeq.current) return;
+      setLogs(nextLogs);
+      if (isTerminal(current.status)) {
+        const nextResult = await api.taskResult(taskId);
+        if (seq === loadSeq.current) setResult(nextResult);
+      }
+      if (seq === loadSeq.current) setError(null);
     } catch (exc) {
-      setError(extractError(exc));
+      if (seq === loadSeq.current) setError(extractError(exc));
     }
   };
 
@@ -86,9 +97,14 @@ export default function Logs() {
 
   usePolling(load, 2000, !!taskId && (!task || !isTerminal(task.status)));
 
-  const select = (value: string) => {
+  const select = (value?: string) => {
     setTaskId(value);
-    setSearchParams({ task: value }, { replace: true });
+    if (value) {
+      setSearchParams({ task: value }, { replace: true });
+    } else {
+      setSearchParams({}, { replace: true }); // 清空时不要写入 ?task=undefined
+      setError(null);
+    }
   };
 
   return (

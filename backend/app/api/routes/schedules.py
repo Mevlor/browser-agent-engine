@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ...core.engine import BrowserAgentEngine
+from ...utils.errors import ScheduleNotFound
 from ..dependencies import get_engine
 
 router = APIRouter(prefix="/api/schedules", tags=["schedule"])
@@ -67,7 +68,9 @@ def update_schedule(
 
 @router.delete("/{schedule_id}")
 def delete_schedule(schedule_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
-    return {"success": True, "deleted": engine.delete_schedule(schedule_id)}
+    if not engine.delete_schedule(schedule_id):
+        raise ScheduleNotFound(schedule_id)
+    return {"success": True, "deleted": True}
 
 
 @router.post("/{schedule_id}/run")

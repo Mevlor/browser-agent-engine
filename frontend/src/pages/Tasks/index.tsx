@@ -16,7 +16,7 @@ import {
   Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
@@ -73,8 +73,12 @@ export default function Tasks() {
   const [detail, setDetail] = useState<WorkflowDetail | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm();
+  // 请求序号：快速切页/切筛选/切 Workflow 时，旧响应不能覆盖新结果
+  const loadSeq = useRef(0);
+  const detailSeq = useRef(0);
 
   const load = async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const result = await api.listTasks({
@@ -84,12 +88,13 @@ export default function Tasks() {
         limit: pageSize,
         offset: (page - 1) * pageSize,
       });
+      if (seq !== loadSeq.current) return;
       setTasks(result.items);
       setTotal(result.total);
     } catch (exc) {
-      message.error(extractError(exc));
+      if (seq === loadSeq.current) message.error(extractError(exc));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
@@ -137,26 +142,40 @@ export default function Tasks() {
   };
 
   const onWorkflowChange = async (workflowId: string) => {
+    const seq = ++detailSeq.current;
     form.resetFields();
     // resetFields 会清空 __workflow，这里立刻写回当前选择
     form.setFieldValue('__workflow', workflowId);
     setDetail(null);
     try {
       const workflow = await api.getWorkflow(workflowId);
+      if (seq !== detailSeq.current) return; // 已切换到别的 Workflow，丢弃旧响应
       setDetail(workflow);
       const initial: Record<string, unknown> = {};
       Object.entries(workflow.params).forEach(([name, spec]) => {
-        if (spec.default !== null && spec.default !== undefined) initial[name] = spec.default;
+        if (spec.default !== null && spec.default !== undefined) {
+          // object/array 默认值要转成 JSON 文本，否则 TextArea 里会显示 [object Object]
+          initial[name] =
+            typeof spec.default === 'object' ? JSON.stringify(spec.default, null, 2) : spec.default;
+        }
       });
       form.setFieldsValue(initial);
     } catch (exc) {
-      message.error(extractError(exc));
+      if (seq === detailSeq.current) message.error(extractError(exc));
     }
   };
 
   const submit = async () => {
-    const values = await form.validateFields();
-    if (!detail) return;
+    let values: Record<string, unknown>;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return; // 校验失败由字段红字提示，Modal 的 onOk 不能抛未捕获异常
+    }
+    if (!detail || detail.id !== values.__workflow) {
+      message.error('Workflow 参数仍在加载，请稍候再提交');
+      return;
+    }
     const params: Record<string, unknown> = {};
     for (const [name, spec] of Object.entries(detail.params)) {
       const raw = values[name];
@@ -176,11 +195,11 @@ export default function Tasks() {
     setSubmitting(true);
     try {
       const created = await api.submitTask({
-        workflow: detail.id,
-        profile: values.__profile,
+        workflow: values.__workflow as string,
+        profile: values.__profile as string,
         params,
-        timeout: values.__timeout ?? undefined,
-        max_runtime: values.__max_runtime ?? undefined,
+        timeout: (values.__timeout as number | undefined) ?? undefined,
+        max_runtime: (values.__max_runtime as number | undefined) ?? undefined,
       });
       message.success(`任务已提交：${created.task_id}（${created.status}）`);
       setSubmitOpen(false);

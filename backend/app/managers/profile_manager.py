@@ -17,6 +17,7 @@ import threading
 import time
 import urllib.request
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FuturesTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -230,15 +231,18 @@ class ProfileManager:
         quick=True 供列表/总览使用：不做任何 HTTP 探测（调试端口确认、存活兜底），
         只用会话状态 + 进程索引——列表每行都可能触发 1.5s 探测超时，批量读取必须便宜。
         """
-        cached = self._status_cache.get(profile_id)
+        # 快速与完整结果分开缓存：quick 的乐观结论不能喂给详情/操作类调用
+        cache_key = (profile_id, quick)
+        cached = self._status_cache.get(cache_key)
         if cached is not None and (time.monotonic() - cached[0]) < STATUS_CACHE_TTL:
             return cached[1]
         status = self._read_profile_status(profile_id, quick=quick)
-        self._status_cache[profile_id] = (time.monotonic(), status)
+        self._status_cache[cache_key] = (time.monotonic(), status)
         return status
 
     def _invalidate_status(self, profile_id: str) -> None:
-        self._status_cache.pop(profile_id, None)
+        self._status_cache.pop((profile_id, True), None)
+        self._status_cache.pop((profile_id, False), None)
         self._process_index_cache = None
         self._port_index_cache = None
 
@@ -247,14 +251,12 @@ class ProfileManager:
         session = self._sessions.get(profile_id)
 
         if session is not None:
-            if quick:
-                # 快速通道：不探活。浏览器句柄都没了才算明确异常
-                if session.state == ProfileStatus.RUNNING and session.browser is None:
+            # 状态读取不能碰 Chromium（浏览器对象归专属线程所有）：只看会话自身的状态，
+            # 句柄都没了才算明确异常；真正的探活由执行路径 probe_session 在专属线程里做。
+            if session.state == ProfileStatus.RUNNING and session.browser is None:
+                with self._guard:
                     session.state = ProfileStatus.ERROR
                     session.last_error = session.last_error or "浏览器进程已退出"
-            elif session.state == ProfileStatus.RUNNING and not self._session_alive(session):
-                session.state = ProfileStatus.ERROR
-                session.last_error = session.last_error or "浏览器进程已退出"
             return self._status_of(profile, session)
 
         # 引擎未管理该 Profile，但可能存在历史浏览器进程（服务重启 / 手动启动）
@@ -661,16 +663,21 @@ class ProfileManager:
                 tab.get(url)
             return {"url": tab.url, "title": tab.title}
 
-        return self._run_in_session_thread(self._sessions[profile_id], _do)
+        return self._run_in_session_thread(self._sessions[profile_id], _do, timeout=30)
 
     def run_in_profile_thread(
-        self, profile_id: str, func: Callable[..., Any], *args: Any, **kwargs: Any
+        self,
+        profile_id: str,
+        func: Callable[..., Any],
+        *args: Any,
+        timeout: float | None = None,
+        **kwargs: Any,
     ) -> Any:
         """把任意浏览器操作投递到 Profile 专属线程执行。"""
         session = self._sessions.get(profile_id)
         if session is None:
             raise BrowserNotRunning(profile_id)
-        return self._run_in_session_thread(session, func, *args, **kwargs)
+        return self._run_in_session_thread(session, func, *args, timeout=timeout, **kwargs)
 
     def execution_thread_id(self, profile_id: str) -> int | None:
         """Profile 专属线程的 ident；Workflow 实际就在这个线程里跑。"""
@@ -694,7 +701,7 @@ class ProfileManager:
         try:
             future = session.pool.submit(lambda: bool(browser.states.is_alive))
             return bool(future.result(timeout=timeout))
-        except Exception:
+        except BaseException:  # 含 ThreadKilled 注入：探活失败一律视为不健康，不能外抛
             return False
 
     @contextmanager
@@ -747,6 +754,9 @@ class ProfileManager:
             if close:
                 try:
                     self.stop_profile(profile_id)
+                except ProfileIsolated as exc:
+                    # 进程未确认退出：目录锁必须保留，否则新实例会与存活进程抢同一 user_data_path
+                    self._log.warning(f"退出时 {profile_id} 的浏览器进程未确认退出，保留目录锁: {exc}")
                 except Exception as exc:
                     self._log.warning(f"退出时关闭 {profile_id} 失败: {exc}")
                     self._finalize_session(session)
@@ -755,12 +765,21 @@ class ProfileManager:
         self.db.dispose()
 
     # ---------------------------- 内部实现 ----------------------------
-    def _run_in_session_thread(self, session: _ProfileSession, func: Callable[..., Any], *args: Any) -> Any:
+    def _run_in_session_thread(
+        self, session: _ProfileSession, func: Callable[..., Any], *args: Any, timeout: float | None = None
+    ) -> Any:
         # 已在专属线程内（例如 Workflow 里再调 get_browser）直接执行，避免单线程池自锁
         if session.thread_id is not None and session.thread_id == threading.get_ident():
             return func(*args)
-        future: Future = session.pool.submit(func, *args)
-        return future.result()
+        try:
+            future: Future = session.pool.submit(func, *args)
+        except RuntimeError as exc:  # 线程池已退出（会话被并发销毁）
+            raise BrowserNotRunning(session.profile.id) from exc
+        try:
+            return future.result(timeout=timeout)
+        except FuturesTimeout as exc:
+            # 会话被并发销毁时 future 可能永远不执行：调用方不能无限挂起
+            raise BrowserNotRunning(session.profile.id) from exc
 
     def _get_or_create_session(self, profile: ProfileConfig) -> _ProfileSession:
         with self._guard:

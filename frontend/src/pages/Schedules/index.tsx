@@ -207,7 +207,12 @@ export default function Schedules() {
   };
 
   const save = async () => {
-    const values = await form.validateFields();
+    let values: FormValues;
+    try {
+      values = await form.validateFields();
+    } catch {
+      return; // 校验失败由字段红字提示
+    }
     let params: Record<string, unknown>;
     try {
       params = values.params.trim() ? JSON.parse(values.params) : {};
@@ -366,9 +371,13 @@ export default function Schedules() {
           <Popconfirm
             title={`删除计划 ${record.name || record.id}？`}
             onConfirm={async () => {
-              await api.deleteSchedule(record.id);
-              message.success('已删除');
-              void load();
+              try {
+                await api.deleteSchedule(record.id);
+                message.success('已删除');
+                void load();
+              } catch (error) {
+                message.error(extractError(error)); // 失败必须提示，不能让用户以为删掉了
+              }
             }}
           >
             <Button size="small" type="link" danger>

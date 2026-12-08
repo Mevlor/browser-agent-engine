@@ -39,6 +39,7 @@ from ..utils.errors import (
     WorkflowInvalid,
 )
 from ..utils.labels import workflow_label
+from ..executor.failure_context import mask_text, mask_url
 from ..utils.paths import redact_paths
 
 
@@ -65,6 +66,8 @@ class _RunningTask:
     timer: threading.Timer | None = None
     hard_timer: threading.Timer | None = None
     done: threading.Event = field(default_factory=threading.Event)
+    #: 终态是否已被某个线程认领：保证「成功 / 超时 / 失败 / 取消」只落一次
+    terminal_claimed: bool = False
 
 
 class ThreadKilled(BaseException):
@@ -256,19 +259,26 @@ class TaskScheduler:
             try:
                 return self._tm.mark_cancelled(task_id, "任务在排队阶段被取消")
             except TaskStateError:
-                return self._tm.get_task(task_id)
+                # 竞态：出队后已转 RUNNING。补发运行中取消，不能静默丢请求
+                latest = self._tm.get_task(task_id)
+                if latest.status == TaskStatus.RUNNING:
+                    return self._cancel_running(task_id)
+                return latest
 
         if task.status == TaskStatus.RUNNING:
-            with self._lock:
-                running = self._running.get(task_id)
-                if running is not None and not running.cancel_requested:
-                    running.cancel_requested = True
-                    running.cancel_event.set()
-            self._safe_log(task_id, "WARNING", "收到取消请求，等待 Workflow 响应")
-            self._schedule_force_kill(task_id)
-            return self._tm.get_task(task_id)
+            return self._cancel_running(task_id)
 
-        return task
+        raise TaskStateError(task_id, f"任务已结束（{task.status.value}），无需取消")
+
+    def _cancel_running(self, task_id: str) -> TaskInfo:
+        with self._lock:
+            running = self._running.get(task_id)
+            if running is not None and not running.cancel_requested:
+                running.cancel_requested = True
+                running.cancel_event.set()
+        self._safe_log(task_id, "WARNING", "收到取消请求，等待 Workflow 响应")
+        self._schedule_force_kill(task_id)
+        return self._tm.get_task(task_id)
 
     def retry(self, task_id: str) -> TaskInfo:
         with self._lock:
@@ -480,7 +490,16 @@ class TaskScheduler:
                     running = _RunningTask(task.id, task.profile_id, threading.Event())
                     self._running[task.id] = running
 
-                self._run_task(task, running)
+                try:
+                    self._run_task(task, running)
+                except Exception as exc:  # 队列线程绝不能因单个任务异常退出
+                    self._log.error(f"任务 {task.id} 调度异常: {exc}")
+                    with self._lock:
+                        self._running.pop(task.id, None)
+                    try:
+                        self._tm.mark_failed(task.id, f"调度器内部异常: {exc}")
+                    except Exception:
+                        pass
             finally:
                 with self._lock:
                     self._inflight -= 1
@@ -559,9 +578,14 @@ class TaskScheduler:
     def _arm_timeout(self, task_id: str, seconds: int) -> None:
         timer = threading.Timer(max(1, int(seconds)), self._on_timeout, args=(task_id,))
         timer.daemon = True
-        running = self._running.get(task_id)
-        if running is not None:
+        with self._lock:
+            running = self._running.get(task_id)
+            if running is None or running.terminal_claimed:
+                return
+            previous = running.timer
             running.timer = timer
+        if previous is not None:
+            previous.cancel()
         timer.start()
 
     def _on_started(self, task_id: str) -> None:
@@ -586,16 +610,21 @@ class TaskScheduler:
     def _arm_hard_timeout(self, task_id: str, seconds: int) -> None:
         timer = threading.Timer(max(1, int(seconds)), self._on_hard_timeout, args=(task_id,))
         timer.daemon = True
-        running = self._running.get(task_id)
-        if running is not None:
+        with self._lock:
+            running = self._running.get(task_id)
+            if running is None or running.terminal_claimed:
+                return
+            previous = running.hard_timer
             running.hard_timer = timer
+        if previous is not None:
+            previous.cancel()
         timer.start()
 
     def _on_hard_timeout(self, task_id: str) -> None:
         """绝对上限：无论心跳如何续期，到这里都必须结束。"""
         with self._lock:
             running = self._running.get(task_id)
-            if running is None or running.timed_out:
+            if running is None or running.timed_out or running.terminal_claimed:
                 return
             running.timed_out = True
             running.timeout_reason = "max_runtime"
@@ -698,6 +727,9 @@ class TaskScheduler:
         return f"{base}，执行线程已被终止" if killed else f"{base}，已中止"
 
     def _finish_as_timeout(self, task_id: str, message: str) -> None:
+        running = self._running.get(task_id)
+        if running is not None and not self._claim_terminal(running):
+            return  # 执行线程已写终态，避免重复覆盖
         try:
             if self._tm.get_task(task_id).status == TaskStatus.RUNNING:
                 self._tm.mark_timeout(task_id, message)
@@ -764,44 +796,69 @@ class TaskScheduler:
                 return
 
             if running.timed_out:
-                self._safe_mark(self._tm.mark_timeout, task.id, self._timeout_text(running, timeout))
+                self._mark_timeout(running, task.id, timeout)
                 self._tm.append_log(task.id, "ERROR", "任务超时，已标记 TIMEOUT")
-            else:
+            elif self._claim_terminal(running):
                 self._safe_mark(self._tm.mark_success, task.id, result)
                 self._tm.append_log(task.id, "INFO", "任务执行成功")
         except TaskCancelled:
             if running.abandoned:
                 return
             if running.timed_out:
-                self._safe_mark(self._tm.mark_timeout, task.id, self._timeout_text(running, timeout))
-                self._tm.append_log(task.id, "ERROR", "任务超时并已中止")
-            else:
+                self._mark_timeout(running, task.id, timeout, killed=False, message="任务超时并已中止")
+            elif self._claim_terminal(running):
                 self._safe_mark(self._tm.mark_cancelled, task.id, "任务在执行中被取消")
                 self._tm.append_log(task.id, "WARNING", "任务已取消")
         except WorkflowExecutionError as exc:
-            if not running.abandoned:
+            if running.abandoned:
+                return
+            # 超时强杀会以执行异常的形式返回（Workflow 未协作取消），必须仍判 TIMEOUT
+            if running.timed_out:
+                self._mark_timeout(running, task.id, timeout, killed=True)
+            elif self._claim_terminal(running):
                 self._record_failure(task.id, exc)
         except ThreadKilled:
             # 调度器为了打断卡死调用而终止线程；这里补齐终态（_abandon 场景由它自己处理）
             if not running.abandoned:
                 if running.timed_out:
-                    self._safe_mark(
-                        self._tm.mark_timeout,
-                        task.id,
-                        self._timeout_text(running, timeout, killed=True),
-                    )
-                    self._tm.append_log(task.id, "ERROR", "任务超时，执行线程已终止")
-                else:
-                    self._safe_mark(
-                        self._tm.mark_cancelled, task.id, "任务被取消，执行线程已被终止"
-                    )
+                    self._mark_timeout(running, task.id, timeout, killed=True)
+                elif self._claim_terminal(running):
+                    self._safe_mark(self._tm.mark_cancelled, task.id, "任务被取消，执行线程已被终止")
                     self._tm.append_log(task.id, "WARNING", "任务已取消，执行线程已终止")
             return
         except Exception as exc:  # 兜底，避免线程静默退出
-            if not running.abandoned:
+            if running.abandoned:
+                return
+            if running.timed_out:
+                self._mark_timeout(running, task.id, timeout, killed=True)
+            elif self._claim_terminal(running):
                 self._record_failure(task.id, exc)
         finally:
             running.done.set()
+
+    def _mark_timeout(
+        self,
+        running: _RunningTask,
+        task_id: str,
+        timeout: int,
+        *,
+        killed: bool = False,
+        message: str | None = None,
+    ) -> None:
+        """统一的超时落库入口：只有认领到终态写权限的线程才写。"""
+        if not self._claim_terminal(running):
+            return
+        text = message or self._timeout_text(running, timeout, killed=killed)
+        self._safe_mark(self._tm.mark_timeout, task_id, text)
+        self._tm.append_log(task_id, "ERROR", text)
+
+    def _claim_terminal(self, running: _RunningTask) -> bool:
+        """认领终态写权限；返回 False 表示别的线程已经写过终态（如超时监督者抢先）。"""
+        with self._lock:
+            if running.terminal_claimed:
+                return False
+            running.terminal_claimed = True
+            return True
 
     @staticmethod
     def _safe_mark(method, *args, **kwargs):
@@ -816,10 +873,11 @@ class TaskScheduler:
         if isinstance(exc, WorkflowExecutionError):
             error_type = exc.error_type
             first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else error_type
-            first_line = redact_paths(first_line).rstrip(":： ").strip() or error_type
+            first_line = mask_text(redact_paths(first_line)).rstrip(":： ").strip() or error_type
             details = [first_line[:500]]
             if exc.url:
-                details.append(f"URL: {redact_paths(exc.url)}")
+                # 与失败现场同一口径：URL 查询参数里的令牌一律打码
+                details.append(f"URL: {mask_url(redact_paths(exc.url))}")
             if exc.screenshot:
                 details.append(f"失败截图: {Path(exc.screenshot).name}")
             diagnosis = (exc.details or {}).get("diagnosis") or {}
@@ -829,7 +887,7 @@ class TaskScheduler:
             trace = exc.traceback_text
         else:
             error_type = type(exc).__name__
-            message = redact_paths(f"{error_type}: {exc}")[:500]
+            message = mask_text(redact_paths(f"{error_type}: {exc}"))[:500]
             trace = None
 
         try:
@@ -862,7 +920,7 @@ class TaskScheduler:
     def _on_timeout(self, task_id: str) -> None:
         with self._lock:
             running = self._running.get(task_id)
-            if running is None or running.timed_out:
+            if running is None or running.timed_out or running.terminal_claimed:
                 return
             running.timed_out = True
         self._safe_log(task_id, "ERROR", "任务超时，请求协作式取消")

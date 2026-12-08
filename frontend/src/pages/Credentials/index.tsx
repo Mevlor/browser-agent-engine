@@ -15,7 +15,7 @@ import {
   Upload,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
 import type { CredentialImportPreview, CredentialMeta } from '../../types';
@@ -41,6 +41,7 @@ const newRow = (name = '', value = ''): FieldRow => ({
 export default function Credentials() {
   const { message } = AntdApp.useApp();
   const [items, setItems] = useState<CredentialMeta[]>([]);
+  const loadSeq = useRef(0);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -59,15 +60,17 @@ export default function Credentials() {
   const [importing, setImporting] = useState(false);
 
   const refresh = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const result = await api.listCredentials({ limit: pageSize, offset: (page - 1) * pageSize });
+      if (seq !== loadSeq.current) return;
       setItems(result.items);
       setTotal(result.total);
     } catch (error) {
-      message.error(extractError(error));
+      if (seq === loadSeq.current) message.error(extractError(error));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [message, page, pageSize]);
 
@@ -197,7 +200,18 @@ export default function Credentials() {
           <Button size="small" type="link" onClick={() => openEdit(record)}>
             编辑
           </Button>
-          <Popconfirm title={`删除凭据 ${record.alias}？`} onConfirm={() => api.deleteCredential(record.alias).then(() => refresh())}>
+          <Popconfirm
+            title={`删除凭据 ${record.alias}？`}
+            onConfirm={async () => {
+              try {
+                await api.deleteCredential(record.alias);
+                message.success(`已删除 ${record.alias}`);
+                await refresh();
+              } catch (error) {
+                message.error(extractError(error)); // 失败必须有反馈，不能静默留下凭据
+              }
+            }}
+          >
             <Button size="small" type="link" danger>
               删除
             </Button>
@@ -218,7 +232,7 @@ export default function Credentials() {
       <Card
         size="small"
         bordered={false}
-        title={`凭据库（${items.length}）`}
+        title={`凭据库（${total}）`}
         extra={
           <Space>
             <Button onClick={downloadTemplate}>下载导入模板</Button>

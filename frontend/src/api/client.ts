@@ -21,6 +21,18 @@ import type {
 
 const http = axios.create({ baseURL: '/api', timeout: 30000 });
 
+/** Blob 触发浏览器下载（带附件头由后端负责，这里只负责落盘） */
+function saveBlob(data: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(data);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 // 配置了服务端访问令牌时（server.auth_token），从 localStorage 读取并附带
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('ba_token');
@@ -30,12 +42,28 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
+// 401 统一广播：由 App 层的令牌补录弹窗接住（换机器/改令牌后不至于锁死）
+http.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError) => {
+    if (error?.response?.status === 401) {
+      window.dispatchEvent(new CustomEvent('ba:unauthorized'));
+    }
+    return Promise.reject(error);
+  },
+);
+
 /** 从后端统一错误结构里提取可读信息 */
 export function extractError(error: unknown): string {
   const axiosError = error as AxiosError<{ error?: { message?: string; fields?: { field: string; message: string }[] } }>;
+  if (axiosError?.response?.status === 401) {
+    return '令牌无效或已变更（服务端重启后才生效），请重新输入访问令牌';
+  }
   const payload = axiosError?.response?.data?.error;
   if (payload) {
-    const fields = (payload.fields ?? []).map((f) => `${f.field}: ${f.message}`).join('; ');
+    const fields = (payload.fields ?? [])
+      .map((f) => ('loc' in f ? `${(f as { loc: (string | number)[] }).loc.join('.')}: ${f.message}` : `${(f as { field: string }).field}: ${f.message}`))
+      .join('; ');
     return fields ? `${payload.message}（${fields}）` : payload.message ?? '请求失败';
   }
   if (axiosError?.message) return axiosError.message;
@@ -117,9 +145,18 @@ export const api = {
     const data = (await http.get('/tasks', { params })).data;
     return { items: data.items, total: data.total };
   },
-  workflowExportUrl: (id: string, version?: string) =>
-    `/api/workflows/export?workflow_id=${encodeURIComponent(id)}${version ? `&version=${encodeURIComponent(version)}` : ''}`,
-  taskArchiveUrl: (id: string) => `/api/tasks/${id}/archive`,
+  // 下载走带令牌的请求再落成 Blob：window.open 无法携带 X-Auth-Token，启用令牌后会 401
+  downloadWorkflowExport: async (id: string, version?: string): Promise<void> => {
+    const response = await http.get('/workflows/export', {
+      params: version ? { workflow_id: id, version } : { workflow_id: id },
+      responseType: 'blob',
+    });
+    saveBlob(response.data as Blob, `${id.replace(/[\\/]/g, '_')}${version ? `@${version}` : ''}.zip`);
+  },
+  downloadTaskArchive: async (id: string): Promise<void> => {
+    const response = await http.get(`/tasks/${id}/archive`, { responseType: 'blob' });
+    saveBlob(response.data as Blob, `${id}.zip`);
+  },
   getTask: async (id: string): Promise<Task> => (await http.get(`/tasks/${id}`)).data.task,
   submitTask: async (payload: {
     workflow: string;

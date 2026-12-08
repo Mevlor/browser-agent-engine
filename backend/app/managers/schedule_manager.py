@@ -188,9 +188,21 @@ class ScheduleManager:
                 mode = patch.get("mode") or record.mode or "cron"
                 cron = str(patch["cron"]).strip()
             elif legacy_keys & set(patch):
-                merged = _to_dict(record)
-                merged.update({k: v for k, v in patch.items() if v is not None})
-                mode, cron = self._cron_from_legacy(merged)
+                # 用「补丁 + 记录缺省值」显式翻译，不能拿整条记录的 schedule_type：
+                # cron/monthly 等模式的 schedule_type 是 "cron"，会被旧解析器拒绝
+                if patch.get("schedule_type") in ("interval", "daily"):
+                    legacy_type = patch["schedule_type"]
+                elif patch.get("time_of_day") is not None and patch.get("interval_minutes") is None:
+                    legacy_type = "daily"
+                else:
+                    legacy_type = "interval"
+                mode, cron = self._cron_from_legacy(
+                    {
+                        "schedule_type": legacy_type,
+                        "interval_minutes": patch.get("interval_minutes", record.interval_minutes),
+                        "time_of_day": patch.get("time_of_day") or record.time_of_day,
+                    }
+                )
             else:
                 mode, cron = record.mode, record.cron
             if mode not in MODES:

@@ -14,7 +14,7 @@ import {
   Upload,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
 import type { ParamSpec, WorkflowDetail, WorkflowInfo } from '../../types';
@@ -36,6 +36,8 @@ const PARAM_COLUMNS: ColumnsType<{ name: string; spec: ParamSpec }> = [
 export default function Workflows() {
   const { message } = AntdApp.useApp();
   const [items, setItems] = useState<WorkflowInfo[]>([]);
+  const loadSeq = useRef(0);
+  const detailSeq = useRef(0);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -44,15 +46,17 @@ export default function Workflows() {
   const [detailOpen, setDetailOpen] = useState(false);
 
   const load = async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const result = await api.listWorkflows({ limit: pageSize, offset: (page - 1) * pageSize });
+      if (seq !== loadSeq.current) return;
       setItems(result.items);
       setTotal(result.total);
     } catch (exc) {
-      message.error(extractError(exc));
+      if (seq === loadSeq.current) message.error(extractError(exc));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
@@ -64,9 +68,13 @@ export default function Workflows() {
   const rescan = async () => {
     setLoading(true);
     try {
-      const items = await api.rescanWorkflows();
-      setItems(items);
-      message.success(`已重新扫描，共 ${items.length} 个 Workflow`);
+      await api.rescanWorkflows();
+      // 扫描结果可能改变条目数：回到第一页并同步 total，避免分页器与行数不一致
+      const result = await api.listWorkflows({ limit: pageSize, offset: 0 });
+      setPage(1);
+      setItems(result.items);
+      setTotal(result.total);
+      message.success(`已重新扫描，共 ${result.total} 个 Workflow`);
     } catch (exc) {
       message.error(extractError(exc));
     } finally {
@@ -75,11 +83,14 @@ export default function Workflows() {
   };
 
   const openDetail = async (id: string) => {
+    const seq = ++detailSeq.current;
     try {
-      setDetail(await api.getWorkflow(id));
+      const workflow = await api.getWorkflow(id);
+      if (seq !== detailSeq.current) return; // 快速点两行时只认最后一次
+      setDetail(workflow);
       setDetailOpen(true);
     } catch (exc) {
-      message.error(extractError(exc));
+      if (seq === detailSeq.current) message.error(extractError(exc));
     }
   };
 
@@ -216,7 +227,13 @@ export default function Workflows() {
           detail && (
             <Button
               size="small"
-              onClick={() => window.open(api.workflowExportUrl(detail.id, detail.version), '_blank')}
+              onClick={async () => {
+                try {
+                  await api.downloadWorkflowExport(detail.id, detail.version);
+                } catch (error) {
+                  message.error(extractError(error));
+                }
+              }}
             >
               导出 ZIP
             </Button>

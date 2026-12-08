@@ -231,6 +231,10 @@ class WorkflowRegistry:
         infos: list[WorkflowInfo] = []
         with self.db.session() as session:
             existing = {(r.id, r.version): r for r in session.scalars(select(WorkflowRecord))}
+            # 同一 id 的停用状态跨版本继承：升版本不能让用户停用的 Workflow 复活
+            enabled_by_id: dict[str, bool] = {}
+            for (wid, _version), record in existing.items():
+                enabled_by_id[wid] = enabled_by_id.get(wid, True) and record.enabled
             seen: set[tuple[str, str]] = set()
 
             for key, entry in self._entries.items():
@@ -243,7 +247,7 @@ class WorkflowRegistry:
                         version=manifest.version,
                         name=manifest.name,
                         path=str(entry.directory),
-                        enabled=True,
+                        enabled=enabled_by_id.get(manifest.id, True),
                     )
                     session.add(record)
                     session.flush()
