@@ -67,6 +67,22 @@ def test_workflow_print_goes_to_task_log(pm, executor) -> None:
     assert any("context 也照常可用" in line for line in ctx.log_lines)
 
 
+def test_print_with_file_kwarg_writes_file_not_log(pm, executor, tmp_path) -> None:
+    """print(x, file=f) 必须真的写文件，不能被静默改成任务日志。"""
+    make_profile(pm, "account_a", 29603)
+    target = tmp_path / "out.txt"
+
+    def workflow(tab, params, context):
+        with open(target, "w", encoding="utf-8") as handle:
+            print("写进文件", file=handle)
+        return {"success": True}
+
+    ctx = executor.create_context("task_print_file", "account_a", {}, "demo/print_file")
+    executor.execute("account_a", workflow, {}, context=ctx)
+    assert target.read_text(encoding="utf-8").strip() == "写进文件"
+    assert all("写进文件" not in line for line in ctx.log_lines)
+
+
 def test_print_outside_workflow_still_goes_to_stdout(pm, executor, capsys) -> None:
     """未绑定任务的线程（服务自身 / pytest）print 行为不变。"""
     make_profile(pm, "account_a", 9501)

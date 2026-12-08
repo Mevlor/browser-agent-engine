@@ -22,7 +22,8 @@ _original_print: Callable[..., None] | None = None
 
 def _routed_print(*args: object, **kwargs: object) -> None:
     sink = getattr(_local, "sink", None)
-    if sink is None:
+    # 显式 file= 表示用户要写文件：必须原样放行，否则文件内容会静默丢失
+    if sink is None or kwargs.get("file") is not None:
         if _original_print is not None:
             _original_print(*args, **kwargs)
         return
