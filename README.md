@@ -107,7 +107,7 @@ Browser Agent Engine/
 │   │   ├── scheduler/task_scheduler.py # Profile 队列 + 全局并发 + 超时取消
 │   │   ├── executor/drission_executor.py # Tab 交付、按 ID 执行、结果归一化
 │   │   ├── api/                        # FastAPI 路由（profiles/workflows/tasks/results/system）
-│   │   ├── mcp/server.py               # MCP Server（42 个工具，挂载在 /mcp）
+│   │   ├── mcp/server.py               # MCP Server（43 个工具，挂载在 /mcp）
 │   │   ├── models/                     # Profile / Workflow / Task / API 数据模型
 │   │   ├── main.py                     # FastAPI 入口（lifespan 创建唯一 Engine）
 │   │   └── utils/                      # 日志、路径、异常、清理
@@ -589,7 +589,7 @@ python scripts/check_mcp.py --submit --profile account_a
 | `get_system_status` | 调度器队列 / 暂停 / 降级 / 孤立线程、Profile 概况、CPU 与内存、鉴权状态 |
 | `list_knowledge` / `get_knowledge` / `remember` | 经验库读写：个人习惯、平台知识、踩过的坑；部分工具返回值会自动附 `knowledge_hints` |
 
-工具总数 42 个，签名里的参数都带 `description`，MCP 客户端会直接展示。
+工具总数 43 个，签名里的参数都带 `description`，MCP 客户端会直接展示。
 
 另有只读资源 `workflow://guide`（Workflow 编写规范：manifest 字段、参数规则、execute 契约、TaskContext API、Tab 用法与常见坑），内容来自 `docs/workflow-guide.md`，AI 写代码前应先读。
 
@@ -673,9 +673,9 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 261 passed（config 8 + credentials 7 + schedules 11 + profiles 24 + executor 13 + workflows 28 + scheduler 33 + api 56 + inspection 6 + failure 21 + editing 16 + paths 28 + knowledge 7 + guide-tab 2 + tray 1） |
+| 单元测试 | 262 passed（config 8 + credentials 7 + schedules 11 + profiles 24 + executor 13 + workflows 28 + scheduler 33 + api 56 + inspection 6 + failure 21 + editing 16 + paths 28 + knowledge 7 + guide-tab 3 + tray 1） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
-| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 42 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
+| HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 43 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |
 | 前端实机验证 | 无头 Chrome 加载 4 个页面；通过界面提交 `utility/wait` → SUCCESS，抽屉显示 6 条日志与参数 |
 | 整体验收脚本 | `scripts/acceptance.py` 55/55 通过（含 MCP 三客户端、页面检查、AI 写 Workflow、硬杀进程恢复） |
@@ -714,7 +714,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 | 4. 相同 Profile 排队 | 通过：第二个 QUEUED，按 FIFO 依次成功 |
 | 5. 服务重启 | 通过：记录保留、attempts 不变、目录存在、重启后仍 RUNNING 且新任务可跑；排队任务重启后自动继续 |
 | 5b. 崩溃恢复（硬杀进程） | 通过：运行中任务标记 `FAILED(Interrupted)`，错误信息含「服务重启」 |
-| 6. 多个 AI 客户端 | 通过：3 个 MCP 会话并发提交、42 个工具一致、任务同队列串行 |
+| 6. 多个 AI 客户端 | 通过：3 个 MCP 会话并发提交、43 个工具一致、任务同队列串行 |
 | 7. Web 后台 | 通过：首页/SPA 路由/文档/静态资源均可访问 |
 | 8. 异常场景 | 通过：参数校验 400、未知 Workflow 404、停用 Workflow 409、超时 TIMEOUT、取消 CANCELLED、浏览器被杀后状态识别并可重新拉起 |
 

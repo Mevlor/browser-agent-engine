@@ -61,3 +61,18 @@ def test_guide_warns_against_hallucinated_api() -> None:
     section = _between(text, "### 6.6", "### 6.7")
     for banned in ("locator", "find_element", "query_selector", "wait_for_selector", "send_keys", "text_content"):
         assert banned in section, f"§6.6 未点名 {banned}"
+
+
+def test_mcp_guide_tool_exposes_whitelist() -> None:
+    """客户端不支持 MCP 资源时，get_workflow_guide 工具要能拿到同一份规范。"""
+    from app.mcp.server import get_workflow_guide
+
+    full = get_workflow_guide()
+    assert "DrissionPage" in full and "### 6.1" in full and "### 6.6" in full
+
+    section = get_workflow_guide("6")
+    assert "### 6.1" in section and "### 6.7" in section
+    assert "## 7." not in section  # 只返回本章
+
+    missing = get_workflow_guide("99")
+    assert "没有第 99 章" in missing and "Tab 用法" in missing

@@ -38,8 +38,10 @@ mcp_server = MCPServer(
         "调度控制：准备改一批代码前用 pause_scheduler 暂停（正在跑的任务会跑完），改完 resume_scheduler；"
         "clear_task_queue 只清 QUEUED，不动运行中的任务；get_system_status 看队列、暂停与降级状态。\n"
         "\n"
-        "写或改 Workflow 前，先读资源 workflow://guide（manifest 字段、参数规则、execute 契约、常见坑），"
-        "不要靠猜或从示例反推。create_workflow / update_workflow 会自动校验，失败会返回具体原因。\n"
+        "写或改 Workflow 前，先读资源 workflow://guide（manifest 字段、参数规则、execute 契约、"
+        "Tab 可用命令白名单、常见坑），不要靠猜或从示例反推；客户端不展示资源时调用 "
+        "get_workflow_guide 工具（section='6' 只看 Tab API）。"
+        "create_workflow / update_workflow 会自动校验，失败会返回具体原因。\n"
         "\n"
         "知识库（list_knowledge / get_knowledge / remember）存放使用者的个人习惯、平台经验与踩过的坑，"
         "内容由使用者在使用中沉淀。部分工具的返回值会自动附上匹配到的经验条目（knowledge_hints），"
@@ -719,6 +721,31 @@ def workflow_guide() -> str:
         return _GUIDE_PATH.read_text(encoding="utf-8")
     except OSError as exc:
         return f"（规范文件缺失，无法读取 {_GUIDE_PATH}: {exc}）"
+
+
+@mcp_server.tool()
+def get_workflow_guide(
+    section: Annotated[
+        str | None,
+        Field(description="可选：只看某一章，传章节号如 '6'（Tab API 白名单）；不传返回全文"),
+    ] = None,
+) -> str:
+    """读取 Workflow 编写规范：manifest 字段、参数规则、execute 契约、TaskContext、
+    Tab 可用命令白名单（DrissionPage 版本锁定）、locator 语法、常见坑。
+
+    写或改 Workflow 之前必须先读；客户端不展示 MCP 资源时，用这个工具获取与
+    workflow://guide 相同的正文。只关心写页面操作时传 section='6' 看 Tab API。
+    """
+    text = workflow_guide()
+    if not section:
+        return text
+    marker = f"\n## {section}."
+    index = text.find(marker)
+    if index < 0:
+        titles = [line[3:] for line in text.splitlines() if line.startswith("## ")]
+        return f"没有第 {section} 章。可用章节：\n- " + "\n- ".join(titles)
+    end = text.find("\n## ", index + len(marker))
+    return text[index + 1 : end if end > 0 else len(text)]
 
 
 #: 挂载到 FastAPI 的子应用（路径前缀由 main.py 的 mount 决定）
