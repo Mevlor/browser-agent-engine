@@ -20,9 +20,13 @@ from _lib.credentials import load as load_credentials
 
 
 def read_table(tab, locator: str = "table", max_rows: int = 100) -> list[list[str]]:
-    """把表格读成二维文本；整表找不到时返回空列表（不抛异常）。"""
+    """把表格读成二维文本；整表找不到时返回空列表（不抛异常）。
+
+    注意：s_ele 找不到时返回的是 NoneElement（假值），必须用 `if not table` 判断；
+    写 `is None` 永远不成立，后面取属性会抛 ElementNotFoundError。
+    """
     table = tab.s_ele(locator, timeout=5)
-    if table is None:
+    if not table:
         return []
     rows: list[list[str]] = []
     for index, tr in enumerate(table.eles("tag:tr"), start=1):

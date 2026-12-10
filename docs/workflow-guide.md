@@ -111,7 +111,7 @@ def execute(tab, params, context):
 | `get(self, url, show_errmsg=False, retry=None, interval=None, timeout=None)` | 打开网页；**失败返回 False，不抛异常**，必须显式判断 |
 | `ele(self, locator, index=1, timeout=None)` | 找第一个匹配元素；**index 从 1 开始**；找不到超时抛异常 |
 | `eles(self, locator, timeout=None)` | 找全部匹配元素，返回 list（可能为空） |
-| `s_ele(self, locator=None, index=1, timeout=None)` | 同 ele，但找不到返回 None 不抛异常 |
+| `s_ele(self, locator=None, index=1, timeout=None)` | 同 ele，但找不到**不抛异常**：返回 `NoneElement`（假值）。判断用 `if not ele:`，`is None` 恒为 False |
 | `run_js(self, script, *args, as_expr=False, timeout=None)` | 执行 JS；**要返回值必须 as_expr=True** |
 | `run_js_loaded(self, script, *args, as_expr=False, timeout=None)` | 等文档加载后执行 JS |
 | `get_screenshot(self, path=None, name=None, as_bytes=None, as_base64=None, full_page=False, left_top=None, right_bottom=None)` | 截图；full_page=True 整页 |
@@ -209,7 +209,10 @@ def execute(tab, params, context):
 ### 6.7 必须遵守
 
 1. **`tab.get(url)` 失败返回 False**，必须显式判断并 raise，否则失败会被当成成功。
-2. **`run_js` 的 `as_expr` 决定脚本形态**：`as_expr=True` 时脚本是**表达式**，不能再写 `return`
+2. **`s_ele` 的空值是 `NoneElement` 不是 `None`**：`tab.s_ele("#x") is None` 永远是 `False`，
+   必须写 `if not tab.s_ele("#x"):`（或 `== None`）。踩了这一条会得到"看似有元素、一取属性就抛
+   `ElementNotFoundError`"的怪现象。
+3. **`run_js` 的 `as_expr` 决定脚本形态**：`as_expr=True` 时脚本是**表达式**，不能再写 `return`
    （写 `return` 会报 `SyntaxError: Illegal return statement`）；`as_expr=False`（默认）时脚本按语句执行，
    可以写 `return` 拿返回值。三种写法对照：
 
@@ -218,13 +221,13 @@ def execute(tab, params, context):
    tab.run_js("return document.title")                         # 语句 + return，也给值
    tab.run_js("document.body.style.zoom = 0.9")                # 纯副作用，不取值
    ```
-3. **`ele(locator, index=1)` 的 index 从 1 开始**，不是 0。
-4. **`elem.input(vals, clear=False)` 默认追加**，要替换先 `clear=True`。
-5. **`elem.text` / `elem.value` / `elem.html` 是属性**，不要加括号。
-6. **选择器**：优先 `id` / `name` / `data-*` / `aria-label` / 文字定位；禁止 `//div[3]/div[2]` 这类位置路径；哈希 class（`css-xxx`、`sc-xxx`、长随机串）不能全等匹配。
-7. **iframe 里的元素**找不到时，先切 frame 再定位。
-8. 弹窗、遮挡会让点击失败：点击前确认元素可见可点，必要时先滚动。
-9. 同目录可以放 `helper.py` 等辅助模块，`from helper import xxx` 可用；不同 Workflow 的同名模块互不污染。
+4. **`ele(locator, index=1)` 的 index 从 1 开始**，不是 0。
+5. **`elem.input(vals, clear=False)` 默认追加**，要替换先 `clear=True`。
+6. **`elem.text` / `elem.value` / `elem.html` 是属性**，不要加括号。
+7. **选择器**：优先 `id` / `name` / `data-*` / `aria-label` / 文字定位；禁止 `//div[3]/div[2]` 这类位置路径；哈希 class（`css-xxx`、`sc-xxx`、长随机串）不能全等匹配。
+8. **iframe 里的元素**找不到时，先切 frame 再定位。
+9. 弹窗、遮挡会让点击失败：点击前确认元素可见可点，必要时先滚动。
+10. 同目录可以放 `helper.py` 等辅助模块，`from helper import xxx` 可用；不同 Workflow 的同名模块互不污染。
 
 ## 7. 时间与取消
 

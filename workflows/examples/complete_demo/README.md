@@ -10,7 +10,7 @@
 | 上下文 | `log`、`check_cancelled`、`heartbeat`、`download_dir`、`add_file`、`screenshot`、`profile_name` |
 | 页面 | `get`（返回 False）、`title`、`url`、`html`、`tab_id`、`rect`、`states.ready_state`、`cookies` |
 | 等待器 | `doc_loaded`、`ele_displayed`、`eles_loaded`、`elem.wait.clickable`（注释示例） |
-| 查找元素 | `ele`、`eles`、`s_ele`（None 不抛错）、`index` 从 1、xpath / css / `#id` / `tag:` |
+| 查找元素 | `ele`、`eles`、`s_ele`（返回 NoneElement，用 `if not ele` 判空）、`index` 从 1、xpath / css / `#id` / `tag:` |
 | 元素操作 | `input`（追加与 clear=True）、`clear`、`click`、`check`、`select.by_text`、`hover`、`focus`、`drag_to` |
 | 元素信息 | `text`、`html`、`inner_html`、`tag`、`attrs`、`attr()`、`parent()`、`states.is_checked`、`value` |
 | 滚动 | `scroll.down`、`scroll.to_top` |
@@ -34,6 +34,9 @@
 # 3) REST
 #    POST /api/tasks {"workflow":"examples/complete_demo","profile":"demo","params":{"title":"冒烟"}}
 ```
+
+**脱离引擎先调通操作**：`python scripts/demo_standalone.py --headed --url <业务页面>`
+（单文件、无引擎、无 Profile，适合先验选择器，通了再搬进 workflow）
 
 必需参数只有一个 `title`，其余都有默认值。
 

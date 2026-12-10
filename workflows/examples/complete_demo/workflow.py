@@ -119,13 +119,13 @@ def execute(tab, params, context):
     # ---------------------------------------------------------------- 6. 查找元素
     text_input = tab.ele("#text", timeout=5)          # 找不到会抛异常
     first_row = tab.ele("tag:tr", index=1)            # index 从 1 开始
-    safe = tab.s_ele("#not-exists", timeout=1)        # 找不到返回 None
+    safe = tab.s_ele("#not-exists", timeout=1)        # 找不到返回 NoneElement（假值）
     rows_all = tab.eles("tag:tr")                     # 可能为空列表
     xpath_row = tab.ele("xpath://tr[2]/td[1]")
     css_cell = tab.ele("css:#table tbody tr:nth-child(2) td:nth-child(1)")
     report["elements"] = {
         "first_row_text": first_row.text.strip(),
-        "safe_none": safe is None,
+        "safe_is_falsy": not safe,                    # 注意：不能写 safe is None
         "row_count": len(rows_all),
         "xpath_cell": xpath_row.text.strip(),
         "css_cell": css_cell.text.strip(),
