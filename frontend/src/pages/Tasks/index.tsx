@@ -21,6 +21,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import SearchBox from '../../components/SearchBox';
 import { NameId } from '../../components/NameId';
 import { isTerminal, TaskStatusTag } from '../../components/StatusTag';
 import TaskDetailDrawer from '../../components/TaskDetailDrawer';
@@ -94,6 +95,7 @@ export default function Tasks() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowInfo[]>([]);
   const [filters, setFilters] = useState<{ profile?: string; workflow?: string; status?: TaskStatus }>({});
+  const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -123,6 +125,7 @@ export default function Tasks() {
         profile: filters.profile,
         workflow: filters.workflow,
         status: filters.status,
+        q: keyword.trim() || undefined,
         limit: pageSize,
         offset: (page - 1) * pageSize,
       });
@@ -146,6 +149,7 @@ export default function Tasks() {
         workflow: filters.workflow,
         status: filters.status,
         schedule_id: scheduleId,
+        q: keyword.trim() || undefined,
         limit: 20,
       });
       if (seq !== batchSeq.current) return;
@@ -163,7 +167,7 @@ export default function Tasks() {
   useEffect(() => {
     void activeLoad(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, filters, page, pageSize, scheduleId]);
+  }, [view, filters, page, pageSize, scheduleId, keyword]);
 
   const changeFilter = (patch: Partial<typeof filters>) => {
     setPage(1);
@@ -510,6 +514,15 @@ export default function Tasks() {
         title="任务中心"
         extra={
           <Space>
+            <SearchBox
+              value={keyword}
+              placeholder="搜索任务 ID / Workflow / Profile"
+              width={240}
+              onChange={(value) => {
+                setKeyword(value);
+                setPage(1);
+              }}
+            />
             <Segmented
               size="small"
               value={view}

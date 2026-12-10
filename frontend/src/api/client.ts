@@ -95,6 +95,7 @@ export const api = {
   listProfiles: async (params?: {
     limit?: number;
     offset?: number;
+    q?: string;
   }): Promise<{ items: Profile[]; total: number }> => {
     const data = (await http.get('/profiles', { params })).data;
     return { items: data.items, total: data.total ?? data.items.length };
@@ -118,6 +119,7 @@ export const api = {
     category?: string;
     limit?: number;
     offset?: number;
+    q?: string;
   }): Promise<{ items: WorkflowInfo[]; total: number }> => {
     const data = (await http.get('/workflows', { params })).data;
     return { items: data.items, total: data.total ?? data.items.length };
@@ -141,6 +143,7 @@ export const api = {
     profile?: string;
     workflow?: string;
     status?: TaskStatus | string;
+    q?: string;
     limit?: number;
     offset?: number;
   }): Promise<{ items: Task[]; total: number }> => {
@@ -152,6 +155,7 @@ export const api = {
     workflow?: string;
     status?: TaskStatus | string;
     schedule_id?: string;
+    q?: string;
     limit?: number;
   }): Promise<{ items: TaskBatch[]; ungrouped: Task[]; total: number }> => {
     const data = (await http.get('/tasks/batches', { params })).data;

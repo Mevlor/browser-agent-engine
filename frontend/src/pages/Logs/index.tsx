@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import SearchBox from '../../components/SearchBox';
 import { NameId } from '../../components/NameId';
 import { isTerminal, LevelTag, TaskStatusTag } from '../../components/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
@@ -48,6 +49,7 @@ const FILE_COLUMNS: ColumnsType<Artifact> = [
 export default function Logs() {
   const { message } = AntdApp.useApp();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [keyword, setKeyword] = useState('');
   const initialTask = searchParams.get('task');
   const [taskId, setTaskId] = useState<string | undefined>(
     initialTask && initialTask !== 'undefined' ? initialTask : undefined,
@@ -55,6 +57,15 @@ export default function Logs() {
   const [options, setOptions] = useState<Task[]>([]);
   const [task, setTask] = useState<Task | null>(null);
   const [logs, setLogs] = useState<TaskLog[]>([]);
+
+  const visibleLogs = logs.filter((entry) => {
+    const text = keyword.trim().toLowerCase();
+    if (!text) return true;
+    return (
+      (entry.message || '').toLowerCase().includes(text) ||
+      (entry.level || '').toLowerCase().includes(text)
+    );
+  });
   const [result, setResult] = useState<TaskResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadSeq = useRef(0);
@@ -159,12 +170,24 @@ export default function Logs() {
 
       {task && (
         <>
-          <Card size="small" bordered={false} title={`执行日志（${logs.length}）`} styles={{ body: { padding: 0 } }}>
+          <Card
+            size="small"
+            bordered={false}
+            title={`执行日志（${visibleLogs.length}/${logs.length}）`}
+            styles={{ body: { padding: 0 } }}
+            extra={
+              <SearchBox
+                value={keyword}
+                placeholder="搜索日志内容 / 级别"
+                onChange={setKeyword}
+              />
+            }
+          >
             <Table
               rowKey="id"
               size="small"
               columns={LOG_COLUMNS}
-              dataSource={logs}
+              dataSource={visibleLogs}
               pagination={false}
               scroll={{ y: 360 }}
               locale={{ emptyText: '暂无日志' }}

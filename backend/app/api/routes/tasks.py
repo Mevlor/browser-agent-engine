@@ -28,6 +28,7 @@ def list_tasks(
     profile: str | None = None,
     workflow: str | None = None,
     status: str | None = None,
+    q: str | None = None,
     limit: int = 50,
     offset: int = 0,
     engine: BrowserAgentEngine = Depends(get_engine),
@@ -41,11 +42,11 @@ def list_tasks(
             ) from exc
 
     tasks = engine.list_tasks(
-        profile_id=profile, workflow_id=workflow, status=status, limit=limit, offset=offset
+        profile_id=profile, workflow_id=workflow, status=status, keyword=q, limit=limit, offset=offset
     )
     return {
         "success": True,
-        "total": engine.count_tasks(profile_id=profile, workflow_id=workflow, status=status),
+        "total": engine.count_tasks(profile_id=profile, workflow_id=workflow, status=status, keyword=q),
         "limit": limit,
         "offset": offset,
         "items": [task.model_dump(mode="json") for task in tasks],
@@ -58,6 +59,7 @@ def list_task_batches(
     workflow: str | None = None,
     status: str | None = None,
     schedule_id: str | None = None,
+    q: str | None = None,
     limit: int = 20,
     engine: BrowserAgentEngine = Depends(get_engine),
 ) -> dict:
@@ -75,6 +77,7 @@ def list_task_batches(
         workflow_id=workflow,
         status=status,
         schedule_id=schedule_id,
+        keyword=q,
         limit=limit,
     )
     items = [

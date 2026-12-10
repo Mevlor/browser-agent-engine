@@ -3,6 +3,7 @@ import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
+import SearchBox from '../../components/SearchBox';
 import type { LibModuleMeta } from '../../types';
 import { formatTime } from '../../utils/format';
 
@@ -17,6 +18,7 @@ export default function LibModules() {
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingRefs, setEditingRefs] = useState<string[]>([]);
+  const [keyword, setKeyword] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
 
@@ -75,6 +77,15 @@ export default function LibModules() {
     }
   };
 
+  const visible = items.filter((item) => {
+    const text = keyword.trim().toLowerCase();
+    if (!text) return true;
+    return (
+      item.name.toLowerCase().includes(text) ||
+      item.used_by.some((workflowId) => workflowId.toLowerCase().includes(text))
+    );
+  });
+
   const columns: ColumnsType<LibModuleMeta> = [
     {
       title: '模块',
@@ -123,9 +134,19 @@ export default function LibModules() {
       bordered={false}
       title={`公共步骤库（_lib，${items.length} 个模块）`}
       extra={
-        <Button size="small" type="primary" onClick={openNew}>
-          新建模块
-        </Button>
+        <Space>
+          <SearchBox
+            value={keyword}
+            placeholder="搜索模块名 / 引用的流程"
+            onChange={(value) => {
+              setKeyword(value);
+              setPage(1);
+            }}
+          />
+          <Button size="small" type="primary" onClick={openNew}>
+            新建模块
+          </Button>
+        </Space>
       }
     >
       <Alert
@@ -139,7 +160,7 @@ export default function LibModules() {
         rowKey="name"
         size="small"
         columns={columns}
-        dataSource={items}
+        dataSource={visible}
         loading={loading}
         pagination={{
           current: page,

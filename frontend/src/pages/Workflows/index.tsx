@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
+import SearchBox from '../../components/SearchBox';
 import type { ParamSpec, WorkflowDetail, WorkflowInfo } from '../../types';
 
 const PARAM_COLUMNS: ColumnsType<{ name: string; spec: ParamSpec }> = [
@@ -42,6 +43,7 @@ export default function Workflows() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [loading, setLoading] = useState(false);
+  const [keyword, setKeyword] = useState('');
   const [detail, setDetail] = useState<WorkflowDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
@@ -49,7 +51,11 @@ export default function Workflows() {
     const seq = ++loadSeq.current;
     setLoading(true);
     try {
-      const result = await api.listWorkflows({ limit: pageSize, offset: (page - 1) * pageSize });
+      const result = await api.listWorkflows({
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        q: keyword.trim() || undefined,
+      });
       if (seq !== loadSeq.current) return;
       setItems(result.items);
       setTotal(result.total);
@@ -63,7 +69,7 @@ export default function Workflows() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize]);
+  }, [page, pageSize, keyword]);
 
   const rescan = async () => {
     setLoading(true);
@@ -163,6 +169,14 @@ export default function Workflows() {
         title="Workflow 资产"
         extra={
           <Space>
+            <SearchBox
+              value={keyword}
+              placeholder="搜索 ID / 名称 / 分类"
+              onChange={(value) => {
+                setKeyword(value);
+                setPage(1);
+              }}
+            />
             <Link to="/workflows/lib">
               <Button size="small">公共步骤库</Button>
             </Link>

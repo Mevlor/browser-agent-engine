@@ -267,9 +267,23 @@ class BrowserAgentEngine:
             result.append(self._profile_dict(config, status))
         return result
 
-    def list_profiles_page(self, limit: int | None = None, offset: int = 0) -> dict[str, Any]:
-        """分页列表：只为当前页探测状态，列表规模不再拖垮接口。"""
+    def list_profiles_page(
+        self, limit: int | None = None, offset: int = 0, keyword: str | None = None
+    ) -> dict[str, Any]:
+        """分页列表：只为当前页探测状态，列表规模不再拖垮接口。
+
+        keyword 按 id / 名称 / 备注做包含匹配（搜索框用）。
+        """
         configs = self.pm.list_profiles()
+        text = (keyword or "").strip().lower()
+        if text:
+            configs = [
+                config
+                for config in configs
+                if text in config.id.lower()
+                or text in (config.name or "").lower()
+                or text in (getattr(config, "note", "") or "").lower()
+            ]
         total = len(configs)
         if limit is not None:
             start = max(0, offset)
@@ -306,8 +320,19 @@ class BrowserAgentEngine:
         return self._profile_dict(self.pm.get_profile(profile_id), self.pm.get_profile_status(profile_id))
 
     # ---------------------------- Workflow ----------------------------
-    def list_workflows(self, category: str | None = None) -> list[dict[str, Any]]:
-        return [self._workflow_dict(w) for w in self.registry.list_workflows(category=category)]
+    def list_workflows(self, category: str | None = None, keyword: str | None = None) -> list[dict[str, Any]]:
+        items = [self._workflow_dict(w) for w in self.registry.list_workflows(category=category)]
+        text = (keyword or "").strip().lower()
+        if not text:
+            return items
+        return [
+            item
+            for item in items
+            if text in str(item.get("id", "")).lower()
+            or text in str(item.get("name", "")).lower()
+            or text in str(item.get("description", "")).lower()
+            or text in str(item.get("category", "")).lower()
+        ]
 
     def get_workflow(self, workflow_id: str, version: str | None = None) -> dict[str, Any]:
         info = self.registry.get_workflow(workflow_id, version)
@@ -885,6 +910,7 @@ class BrowserAgentEngine:
         workflow_id: str | None = None,
         status: TaskStatus | str | None = None,
         schedule_id: str | None = None,
+        keyword: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
         """任务中心分组视图：一次触发一行，手动提交归入 ungrouped。"""
@@ -893,6 +919,7 @@ class BrowserAgentEngine:
             workflow_id=workflow_id,
             status=status,
             schedule_id=schedule_id,
+            keyword=keyword,
             limit=limit,
         )
         for item in result["items"]:
@@ -930,12 +957,18 @@ class BrowserAgentEngine:
         profile_id: str | None = None,
         workflow_id: str | None = None,
         status: TaskStatus | str | None = None,
+        keyword: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[TaskInfo]:
         return self._annotate_tasks(
             self.tm.list_tasks(
-                profile_id=profile_id, workflow_id=workflow_id, status=status, limit=limit, offset=offset
+                profile_id=profile_id,
+                workflow_id=workflow_id,
+                status=status,
+                keyword=keyword,
+                limit=limit,
+                offset=offset,
             )
         )
 
@@ -945,8 +978,11 @@ class BrowserAgentEngine:
         profile_id: str | None = None,
         workflow_id: str | None = None,
         status: TaskStatus | str | None = None,
+        keyword: str | None = None,
     ) -> int:
-        return self.tm.count_tasks(profile_id=profile_id, workflow_id=workflow_id, status=status)
+        return self.tm.count_tasks(
+            profile_id=profile_id, workflow_id=workflow_id, status=status, keyword=keyword
+        )
 
     def cancel_task(self, task_id: str) -> TaskInfo:
         return self._annotate_task(self.scheduler.cancel(task_id))

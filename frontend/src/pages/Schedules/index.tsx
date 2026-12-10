@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import SearchBox from '../../components/SearchBox';
 import { usePolling } from '../../hooks/usePolling';
 import type { ParamSpec, Profile, ScheduleInfo, WorkflowInfo } from '../../types';
 import { formatTime } from '../../utils/format';
@@ -133,6 +134,7 @@ export default function Schedules() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ScheduleInfo | null>(null);
   const [saving, setSaving] = useState(false);
+  const [keyword, setKeyword] = useState('');
   const [form] = Form.useForm<FormValues>();
   const [overrideForm] = Form.useForm();
   // 账号级参数覆盖：profile_id -> 覆盖项；空对象表示只用公共参数
@@ -183,6 +185,17 @@ export default function Schedules() {
   }, [message]);
 
   const workflowName = (id: string) => workflows.find((item) => item.id === id)?.name || '';
+
+  const visibleSchedules = items.filter((item) => {
+    const text = keyword.trim().toLowerCase();
+    if (!text) return true;
+    return (
+      item.name.toLowerCase().includes(text) ||
+      item.workflow_id.toLowerCase().includes(text) ||
+      (workflowName(item.workflow_id) || '').toLowerCase().includes(text) ||
+      item.profile_ids.some((id) => id.toLowerCase().includes(text))
+    );
+  });
   const profileName = (id: string) => profiles.find((item) => item.id === id)?.name || '';
 
   const openCreate = () => {

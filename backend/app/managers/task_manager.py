@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from ..database.database import Database
 from ..database.models import TaskLogRecord, TaskRecord, utcnow
@@ -96,12 +96,16 @@ class TaskManager:
         profile_id: str | None = None,
         workflow_id: str | None = None,
         status: TaskStatus | str | None = None,
+        keyword: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[TaskInfo]:
         statement = select(TaskRecord)
         for condition in self._filters(profile_id, workflow_id, status):
             statement = statement.where(condition)
+        keyword_condition = self._keyword_condition(keyword)
+        if keyword_condition is not None:
+            statement = statement.where(keyword_condition)
         statement = statement.order_by(TaskRecord.created_at.desc()).limit(max(1, min(limit, 500))).offset(max(0, offset))
         with self.db.session() as session:
             return [self._to_info(r) for r in session.scalars(statement)]
@@ -113,6 +117,7 @@ class TaskManager:
         workflow_id: str | None = None,
         status: TaskStatus | str | None = None,
         schedule_id: str | None = None,
+        keyword: str | None = None,
         limit: int = 20,
         tasks_per_batch: int = 100,
         ungrouped_limit: int = 20,
@@ -126,6 +131,9 @@ class TaskManager:
         conditions = self._filters(profile_id, workflow_id, status)
         if schedule_id:
             conditions.append(TaskRecord.schedule_id == schedule_id)
+        keyword_condition = self._keyword_condition(keyword)
+        if keyword_condition is not None:
+            conditions.append(keyword_condition)
         created = TaskRecord.created_at
 
         with self.db.session() as session:
@@ -204,10 +212,14 @@ class TaskManager:
         profile_id: str | None = None,
         workflow_id: str | None = None,
         status: TaskStatus | str | None = None,
+        keyword: str | None = None,
     ) -> int:
         statement = select(func.count()).select_from(TaskRecord)
         for condition in self._filters(profile_id, workflow_id, status):
             statement = statement.where(condition)
+        keyword_condition = self._keyword_condition(keyword)
+        if keyword_condition is not None:
+            statement = statement.where(keyword_condition)
         with self.db.session() as session:
             return int(session.scalar(statement) or 0)
 
@@ -430,6 +442,19 @@ class TaskManager:
             ]
 
     # ---------------------------- 内部实现 ----------------------------
+    @staticmethod
+    def _keyword_condition(keyword: str | None):
+        """搜索框：按任务 ID / Workflow / Profile 做包含匹配。"""
+        text = (keyword or "").strip()
+        if not text:
+            return None
+        pattern = f"%{text}%"
+        return or_(
+            TaskRecord.id.like(pattern),
+            TaskRecord.workflow_id.like(pattern),
+            TaskRecord.profile_id.like(pattern),
+        )
+
     @staticmethod
     def _filters(
         profile_id: str | None, workflow_id: str | None, status: TaskStatus | str | None

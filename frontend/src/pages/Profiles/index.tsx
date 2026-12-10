@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import SearchBox from '../../components/SearchBox';
 import { ProfileStatusTag } from '../../components/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
 import type { Profile } from '../../types';
@@ -37,11 +38,17 @@ export default function Profiles() {
   const [savingEdit, setSavingEdit] = useState(false);
   const [editForm] = Form.useForm<{ name: string; port: number; enabled: boolean }>();
 
+  const [keyword, setKeyword] = useState('');
+
   const load = async () => {
     const seq = ++loadSeq.current;
     try {
       // 服务端分页：只取当前页，列表再大也不会拖垮接口
-      const result = await api.listProfiles({ limit: pageSize, offset: (page - 1) * pageSize });
+      const result = await api.listProfiles({
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        q: keyword.trim() || undefined,
+      });
       if (seq !== loadSeq.current) return;
       setProfiles(result.items);
       setTotal(result.total);
@@ -56,7 +63,7 @@ export default function Profiles() {
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, pageSize]);
+  }, [page, pageSize, keyword]);
 
   const runAction = async (action: 'start' | 'stop', profile: Profile) => {
     setLoading(true);
@@ -206,6 +213,14 @@ export default function Profiles() {
       title="浏览器 Profile"
       extra={
         <Space>
+          <SearchBox
+            value={keyword}
+            placeholder="搜索 ID / 名称"
+            onChange={(value) => {
+              setKeyword(value);
+              setPage(1);
+            }}
+          />
           <Button icon={<ReloadOutlined />} size="small" onClick={load}>
             刷新
           </Button>
