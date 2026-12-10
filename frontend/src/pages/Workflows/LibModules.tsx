@@ -17,6 +17,8 @@ export default function LibModules() {
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editingRefs, setEditingRefs] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -133,7 +135,25 @@ export default function LibModules() {
         message="跨 Workflow 复用的代码放这里，Workflow 里用 from _lib.模块名 import 函数 引用"
         description="弹窗处理、验证码客户端、站点适配等公共逻辑只写一份；保存后引用它的 Workflow 自动热重载。"
       />
-      <Table rowKey="name" columns={columns} dataSource={items} loading={loading} pagination={false} />
+      <Table
+        rowKey="name"
+        size="small"
+        columns={columns}
+        dataSource={items}
+        loading={loading}
+        pagination={{
+          current: page,
+          pageSize,
+          showSizeChanger: true,
+          pageSizeOptions: [20, 50, 100],
+          onChange: (nextPage, nextSize) => {
+            setPage(nextPage);
+            setPageSize(nextSize);
+          },
+          showTotal: (count) => `共 ${count} 个模块`,
+        }}
+        locale={{ emptyText: '还没有公共库模块' }}
+      />
       <Modal
         title={isNew ? '新建公共库模块' : `编辑：_lib/${name}`}
         open={editorOpen}
