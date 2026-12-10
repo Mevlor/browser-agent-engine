@@ -138,6 +138,8 @@ export default function Schedules() {
   // 账号级参数覆盖：profile_id -> 覆盖项；空对象表示只用公共参数
   const [overrides, setOverrides] = useState<Record<string, Record<string, unknown>>>({});
   const [overrideTarget, setOverrideTarget] = useState<string | null>(null);
+  // 覆盖表单的字段来源：打开弹窗时按 Workflow 详情取，保证与 manifest 一致
+  const [overrideSpecs, setOverrideSpecs] = useState<Record<string, ParamSpec>>({});
   const mode = Form.useWatch('mode', form) ?? 'daily';
   const selectedProfiles = Form.useWatch('profile_ids', form) ?? [];
   const selectedWorkflow = Form.useWatch('workflow_id', form);
@@ -221,13 +223,27 @@ export default function Schedules() {
     setModalOpen(true);
   };
 
-  const workflowSpecs = (): Record<string, ParamSpec> =>
-    (workflows.find((item) => item.id === selectedWorkflow)?.params ?? {}) as Record<string, ParamSpec>;
+  const workflowSpecs = (): Record<string, ParamSpec> => overrideSpecs;
 
-  const openOverride = (profileId: string) => {
-    overrideForm.resetFields();
-    overrideForm.setFieldsValue({ ...(overrides[profileId] || {}) });
-    setOverrideTarget(profileId);
+  const openOverride = async (profileId: string) => {
+    if (!selectedWorkflow) {
+      message.warning('请先选择 Workflow —— 可覆盖的参数由它的 manifest 定义');
+      return;
+    }
+    try {
+      const detail = await api.getWorkflow(selectedWorkflow);
+      const specs = (detail.params ?? {}) as Record<string, ParamSpec>;
+      if (Object.keys(specs).length === 0) {
+        message.info('这个 Workflow 的 manifest 没有声明参数，无需覆盖');
+        return;
+      }
+      setOverrideSpecs(specs);
+      overrideForm.resetFields();
+      overrideForm.setFieldsValue({ ...(overrides[profileId] || {}) });
+      setOverrideTarget(profileId);
+    } catch (error) {
+      message.error(extractError(error));
+    }
   };
 
   const saveOverride = () => {
@@ -660,7 +676,9 @@ export default function Schedules() {
       </Modal>
 
       <Modal
-        title={overrideTarget ? `${overrideTarget} 的参数覆盖` : '参数覆盖'}
+        title={
+          overrideTarget ? `${overrideTarget} · ${selectedWorkflow ?? ''} 的参数覆盖` : '参数覆盖'
+        }
         open={overrideTarget !== null}
         onCancel={() => setOverrideTarget(null)}
         onOk={saveOverride}
@@ -685,7 +703,7 @@ export default function Schedules() {
             </Form.Item>
           ))}
           {Object.keys(workflowSpecs()).length === 0 && (
-            <Typography.Text type="secondary">这个 Workflow 没有可覆盖的参数</Typography.Text>
+            <Typography.Text type="secondary">这个 Workflow 的 manifest 没有声明参数</Typography.Text>
           )}
         </Form>
       </Modal>
