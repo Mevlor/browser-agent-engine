@@ -77,6 +77,11 @@ class TaskRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    #: 一次触发的批次：同一时刻由同一批计划发起的任务共享，用于任务中心分组
+    batch_id: Mapped[str | None] = mapped_column(String(96), nullable=True, index=True)
+    #: 触发来源：计划 ID 与名称快照（手动提交为空）
+    schedule_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    schedule_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     __table_args__ = (Index("ix_tasks_created_at", "created_at"),)
 

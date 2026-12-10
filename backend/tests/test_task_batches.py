@@ -1,0 +1,134 @@
+"""任务中心「按批次分组」的回归测试。
+
+场景：一次计划触发并行多个账号 → 任务中心应折成一行（批次），展开才看每个账号；
+手动提交没有批次，单独归入 ungrouped。
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.engine import BrowserAgentEngine
+from app.main import create_app
+from app.managers.schedule_manager import ScheduleManager
+from helpers import make_profile
+from test_api import ECHO_CODE
+from test_workflows import make_workflow
+
+
+@pytest.fixture
+def manager(pm):
+    return ScheduleManager(pm.db)
+
+
+@pytest.fixture
+def ctx(tmp_settings, fake_factory):
+    make_workflow(
+        tmp_settings.workflows_dir,
+        "demo/echo",
+        workflow_id="demo/echo",
+        code=ECHO_CODE,
+        params={"msg": {"type": "string", "required": True}},
+    )
+    engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
+    application = create_app(tmp_settings, engine=engine, enable_mcp=False)
+    with TestClient(application) as client:
+        yield client, engine
+
+
+def _wait(client: TestClient, task_id: str, timeout: float = 10.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        task = client.get(f"/api/tasks/{task_id}").json()["task"]
+        if task["status"] in ("SUCCESS", "FAILED", "CANCELLED", "TIMEOUT"):
+            return task
+        time.sleep(0.02)
+    raise AssertionError(f"任务未结束: {task_id}")
+
+
+def test_batches_group_scheduled_tasks_and_keep_manual_separate(ctx) -> None:
+    client, engine = ctx
+    make_profile(engine.pm, "acc_a", 29611)
+    make_profile(engine.pm, "acc_b", 29612)
+    engine.registry.scan_workflows()
+
+    batch = "demo/echo@20261210093000"
+    first = engine.submit_task(
+        "acc_a", "demo/echo", {"msg": "a"}, batch_id=batch, schedule_id="sch_1", schedule_name="每日回声"
+    )
+    second = engine.submit_task(
+        "acc_b", "demo/echo", {"msg": "b"}, batch_id=batch, schedule_id="sch_1", schedule_name="每日回声"
+    )
+    manual = engine.submit_task("acc_a", "demo/echo", {"msg": "手动"})
+    for task in (first, second, manual):
+        _wait(client, task.id)
+
+    body = client.get("/api/tasks/batches").json()
+    assert body["success"] is True
+    assert body["total"] == 1
+    item = body["items"][0]
+    assert item["batch_id"] == batch
+    assert item["total"] == 2
+    assert item["counts"] == {"SUCCESS": 2}
+    assert item["schedule_id"] == "sch_1"
+    assert item["schedule_name"] == "每日回声"
+    assert {task["profile_id"] for task in item["tasks"]} == {"acc_a", "acc_b"}
+
+    # 手动任务不进批次
+    assert [task["id"] for task in body["ungrouped"]] == [manual.id]
+    assert manual.id not in {task["id"] for task in item["tasks"]}
+
+
+def test_batches_filter_by_schedule_and_status(ctx) -> None:
+    client, engine = ctx
+    make_profile(engine.pm, "acc_a", 29613)
+    engine.registry.scan_workflows()
+
+    task = engine.submit_task(
+        "acc_a", "demo/echo", {"msg": "x"}, batch_id="demo/echo@batch_a", schedule_id="sch_a", schedule_name="A"
+    )
+    _wait(client, task.id)
+
+    by_schedule = client.get("/api/tasks/batches", params={"schedule_id": "sch_a"}).json()
+    assert by_schedule["total"] == 1
+
+    by_other = client.get("/api/tasks/batches", params={"schedule_id": "sch_none"}).json()
+    assert by_other["total"] == 0
+
+
+def test_runner_shares_batch_within_one_tick(manager, pm) -> None:
+    """同一轮触发的同一 Workflow 共享批次号；不同 Workflow 分开。"""
+    from app.scheduler.schedule_runner import ScheduleRunner
+
+    calls: list[dict] = []
+
+    def submit(profile_id, workflow_id, params, **kwargs):
+        calls.append({"profile": profile_id, "workflow": workflow_id, **kwargs})
+        return type("Task", (), {"id": f"task_{len(calls)}"})()
+
+    runner = ScheduleRunner(manager, submit)
+    schedules = [
+        manager.create({"workflow_id": "demo/a", "profile_id": "p1", "cron": "*/5 * * * *"}),
+        manager.create({"workflow_id": "demo/a", "profile_id": "p2", "cron": "*/5 * * * *"}),
+        manager.create({"workflow_id": "demo/b", "profile_id": "p3", "cron": "*/5 * * * *"}),
+    ]
+    from datetime import datetime, timezone
+
+    past = datetime.now(timezone.utc).replace(tzinfo=None)
+    from app.database.models import ScheduleRecord
+
+    with pm.db.session() as session:
+        for schedule in schedules:
+            record = session.get(ScheduleRecord, schedule["id"])
+            record.next_run_at = past
+        session.commit()
+
+    assert runner.tick() == 3
+    a_batches = {call["batch_id"] for call in calls if call["workflow"] == "demo/a"}
+    b_batches = {call["batch_id"] for call in calls if call["workflow"] == "demo/b"}
+    assert len(a_batches) == 1, "同一 Workflow 的并发任务应共用一个批次"
+    assert a_batches != b_batches
+    assert all(call["schedule_id"] in {s["id"] for s in schedules} for call in calls)

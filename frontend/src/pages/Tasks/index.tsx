@@ -9,6 +9,7 @@ import {
   Modal,
   Popconfirm,
   Select,
+  Segmented,
   Space,
   Switch,
   Table,
@@ -24,7 +25,7 @@ import { NameId } from '../../components/NameId';
 import { isTerminal, TaskStatusTag } from '../../components/StatusTag';
 import TaskDetailDrawer from '../../components/TaskDetailDrawer';
 import { usePolling } from '../../hooks/usePolling';
-import type { ParamSpec, Profile, Task, TaskStatus, WorkflowDetail, WorkflowInfo } from '../../types';
+import type { ParamSpec, Profile, Task, TaskBatch, TaskStatus, WorkflowDetail, WorkflowInfo } from '../../types';
 import { formatDuration, formatTime } from '../../utils/format';
 import { taskStatusLabel } from '../../utils/labels';
 
@@ -56,6 +57,36 @@ function paramControl(spec: ParamSpec) {
   return <Input />;
 }
 
+const BATCH_STATUS_ORDER: TaskStatus[] = [
+  'RUNNING',
+  'QUEUED',
+  'PENDING',
+  'SUCCESS',
+  'FAILED',
+  'TIMEOUT',
+  'CANCELLED',
+];
+
+function BatchStatusCounts({
+  counts,
+  total,
+}: {
+  counts: Partial<Record<TaskStatus, number>>;
+  total: number;
+}) {
+  const parts = BATCH_STATUS_ORDER.filter((status) => counts[status]).map(
+    (status) => `${taskStatusLabel(status)} ${counts[status]}`,
+  );
+  if (parts.length === 0) return <span>{total} 个任务</span>;
+  return (
+    <Space size={4} wrap>
+      {parts.map((text) => (
+        <Tag key={text}>{text}</Tag>
+      ))}
+    </Space>
+  );
+}
+
 export default function Tasks() {
   const { message } = AntdApp.useApp();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -67,6 +98,12 @@ export default function Tasks() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  // 视图：按批次分组（默认）或平铺。批次 = 一次触发的一组任务，避免同账号数 × 计划的列表过长
+  const [view, setView] = useState<'batch' | 'flat'>(searchParams.get('view') === 'flat' ? 'flat' : 'batch');
+  const [batches, setBatches] = useState<TaskBatch[]>([]);
+  const [ungrouped, setUngrouped] = useState<Task[]>([]);
+  const batchSeq = useRef(0);
+  const scheduleId = searchParams.get('schedule') ?? undefined;
   const [drawerTask, setDrawerTask] = useState<string | null>(searchParams.get('task'));
 
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -98,17 +135,41 @@ export default function Tasks() {
     }
   };
 
+  // 分组视图：服务端按批次聚合，手动提交（无批次）单独一组
+  const loadBatches = async () => {
+    const seq = ++batchSeq.current;
+    setLoading(true);
+    try {
+      const result = await api.listTaskBatches({
+        profile: filters.profile,
+        workflow: filters.workflow,
+        status: filters.status,
+        schedule_id: scheduleId,
+        limit: 20,
+      });
+      if (seq !== batchSeq.current) return;
+      setBatches(result.items);
+      setUngrouped(result.ungrouped);
+    } catch (exc) {
+      if (seq === batchSeq.current) message.error(extractError(exc));
+    } finally {
+      if (seq === batchSeq.current) setLoading(false);
+    }
+  };
+
+  const activeLoad = view === 'batch' ? loadBatches : load;
+
   useEffect(() => {
-    load();
+    void activeLoad();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, page, pageSize]);
+  }, [view, filters, page, pageSize, scheduleId]);
 
   const changeFilter = (patch: Partial<typeof filters>) => {
     setPage(1);
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
-  usePolling(load, 4000);
+  usePolling(activeLoad, 4000);
 
   useEffect(() => {
     Promise.all([api.listProfiles({ limit: 500 }), api.listWorkflows({ limit: 500 })])
@@ -286,6 +347,119 @@ export default function Tasks() {
     },
   ];
 
+  // 批次子表：复用任务列的精简版，点任务号进详情抽屉
+  const batchChildColumns: ColumnsType<Task> = [
+    {
+      title: '任务',
+      dataIndex: 'id',
+      width: 170,
+      render: (id: string) => <a onClick={() => openDrawer(id)}>{id}</a>,
+    },
+    {
+      title: '账号',
+      dataIndex: 'profile_id',
+      width: 170,
+      render: (_, record) => <NameId name={record.profile_name} id={record.profile_id} />,
+    },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (status: TaskStatus) => <TaskStatusTag status={status} />,
+    },
+    {
+      title: '开始',
+      dataIndex: 'started_at',
+      width: 130,
+      render: (value: string | null) => formatTime(value),
+    },
+    {
+      title: '耗时',
+      dataIndex: 'duration_seconds',
+      width: 90,
+      render: (value: number | null) => formatDuration(value),
+    },
+    {
+      title: '操作',
+      width: 100,
+      render: (_, record) => (
+        <Space size={0}>
+          <Button type="link" size="small" onClick={() => openDrawer(record.id)}>
+            详情
+          </Button>
+          {!isTerminal(record.status) && (
+            <Popconfirm title="取消该任务？" onConfirm={() => act('cancel', record)}>
+              <Button type="link" size="small" danger>
+                取消
+              </Button>
+            </Popconfirm>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const MANUAL_BATCH = '__manual__';
+  const batchRows: TaskBatch[] = [...batches];
+  if (ungrouped.length > 0) {
+    const counts: Partial<Record<TaskStatus, number>> = {};
+    ungrouped.forEach((task) => {
+      counts[task.status] = (counts[task.status] ?? 0) + 1;
+    });
+    batchRows.push({
+      batch_id: MANUAL_BATCH,
+      trigger_at: ungrouped[0]?.created_at ?? null,
+      last_at: ungrouped[0]?.finished_at ?? null,
+      total: ungrouped.length,
+      counts,
+      workflow_id: null,
+      workflow_name: null,
+      schedule_id: null,
+      schedule_name: null,
+      tasks: ungrouped,
+    });
+  }
+
+  const batchColumns: ColumnsType<TaskBatch> = [
+    {
+      title: '触发时间',
+      dataIndex: 'trigger_at',
+      width: 165,
+      render: (value: string | null, record) =>
+        record.batch_id === MANUAL_BATCH ? <Tag color="default">手动提交</Tag> : formatTime(value),
+    },
+    {
+      title: 'Workflow',
+      dataIndex: 'workflow_id',
+      width: 250,
+      render: (_, record) =>
+        record.batch_id === MANUAL_BATCH ? (
+          <span style={{ color: 'var(--ant-color-text-secondary)' }}>—</span>
+        ) : (
+          <NameId name={record.workflow_name ?? ''} id={record.workflow_id ?? ''} />
+        ),
+    },
+    {
+      title: '触发来源',
+      dataIndex: 'schedule_name',
+      width: 190,
+      render: (value: string | null, record) =>
+        record.batch_id === MANUAL_BATCH ? '—' : value || record.schedule_id || '未命名计划',
+    },
+    { title: '账号数', dataIndex: 'total', width: 80 },
+    {
+      title: '状态',
+      width: 230,
+      render: (_, record) => <BatchStatusCounts counts={record.counts} total={record.total} />,
+    },
+    {
+      title: '最近结束',
+      dataIndex: 'last_at',
+      width: 150,
+      render: (value: string | null) => formatTime(value),
+    },
+  ];
+
   return (
     <>
       <Card
@@ -294,6 +468,27 @@ export default function Tasks() {
         title="任务中心"
         extra={
           <Space>
+            <Segmented
+              size="small"
+              value={view}
+              onChange={(value) => setView(value as 'batch' | 'flat')}
+              options={[
+                { label: '按批次', value: 'batch' },
+                { label: '平铺', value: 'flat' },
+              ]}
+            />
+            {scheduleId && (
+              <Tag
+                closable
+                onClose={() => {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete('schedule');
+                  setSearchParams(next, { replace: true });
+                }}
+              >
+                计划：{scheduleId}
+              </Tag>
+            )}
             <Select
               allowClear
               size="small"
@@ -321,7 +516,7 @@ export default function Tasks() {
               options={STATUS_OPTIONS}
               onChange={(value) => changeFilter({ status: value })}
             />
-            <Button size="small" icon={<ReloadOutlined />} onClick={load}>
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => void activeLoad()}>
               刷新
             </Button>
             <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => setSubmitOpen(true)}>
@@ -330,27 +525,54 @@ export default function Tasks() {
           </Space>
         }
       >
-        <Table
-          rowKey="id"
-          size="small"
-          loading={loading}
-          columns={columns}
-          dataSource={tasks}
-          pagination={{
-            current: page,
-            pageSize,
-            total,
-            showSizeChanger: true,
-            pageSizeOptions: [20, 50, 100],
-            onChange: (nextPage, nextSize) => {
-              setPage(nextPage);
-              setPageSize(nextSize);
-            },
-            showTotal: (count) => `共 ${count} 个任务`,
-          }}
-          scroll={{ x: 1000 }}
-          locale={{ emptyText: '暂无任务' }}
-        />
+        {view === 'batch' ? (
+          <Table
+            rowKey="batch_id"
+            size="small"
+            loading={loading}
+            columns={batchColumns}
+            dataSource={batchRows}
+            expandable={{
+              expandedRowRender: (record) => (
+                <Table
+                  rowKey="id"
+                  size="small"
+                  columns={batchChildColumns}
+                  dataSource={record.tasks}
+                  pagination={false}
+                  locale={{ emptyText: '该批次没有任务' }}
+                />
+              ),
+              rowExpandable: (record) => record.tasks.length > 0,
+            }}
+            pagination={false}
+            scroll={{ x: 1100 }}
+            locale={{ emptyText: '暂无任务' }}
+            footer={() => `最近 ${batchRows.length} 个批次，切到「平铺」可查看全部任务`}
+          />
+        ) : (
+          <Table
+            rowKey="id"
+            size="small"
+            loading={loading}
+            columns={columns}
+            dataSource={tasks}
+            pagination={{
+              current: page,
+              pageSize,
+              total,
+              showSizeChanger: true,
+              pageSizeOptions: [20, 50, 100],
+              onChange: (nextPage, nextSize) => {
+                setPage(nextPage);
+                setPageSize(nextSize);
+              },
+              showTotal: (count) => `共 ${count} 个任务`,
+            }}
+            scroll={{ x: 1000 }}
+            locale={{ emptyText: '暂无任务' }}
+          />
+        )}
       </Card>
 
       <Modal

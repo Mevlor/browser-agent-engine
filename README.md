@@ -502,6 +502,7 @@ python scripts/server.py --port 8010     # 换端口
 | | `POST /api/workflows/{id}/rollback` | 恢复到指定快照（body: `{"snapshot": "..."}`），回滚前自动备份当前版本 |
 | Task | `POST /api/tasks` | 提交任务，返回 `task_id` 与初始状态；`timeout` 缺省用 Workflow/系统默认，`max_runtime` 为绝对运行上限（心跳不能突破），两者填 `0` 都表示不限制 |
 | | `GET /api/tasks?profile=&workflow=&status=&limit=&offset=` | 列表（`total` 为真实总数，支持翻页） |
+| | `GET /api/tasks/batches?profile=&workflow=&status=&schedule_id=&limit=` | 按批次分组：一次计划触发 = 一行（含各状态计数与子任务），手动提交归 `ungrouped` |
 | | `GET /api/tasks/{id}` | 详情 |
 | | `POST /api/tasks/{id}/cancel` \| `/retry` | 取消 / 重试 |
 | Result | `GET /api/tasks/{id}/result` | 结果 + 截图/文件清单 |
@@ -634,7 +635,7 @@ python scripts/check_mcp.py --submit --profile account_a
 | Dashboard | 概览统计、CPU/内存、产物清理状态、近 7 天运行指标（按 Workflow 的成功率 / P50 / P95 / 失败 Top）、最近任务 |
 | Profile 管理 | 列表、运行状态、PID、当前任务、调试地址、启动/关闭、新建 Profile |
 | Workflow 管理 | 列表、参数数量、有效性、启停开关、详情抽屉（参数定义 / README / 校验结果）、ZIP 导入 |
-| Task 任务中心 | 按 Profile / Workflow / 状态筛选、提交任务、取消、重试、详情抽屉 |
+| Task 任务中心 | 双视图：按批次分组（一次计划触发 = 一行，展开看各账号）或平铺；支持筛选、提交、取消、重试、详情抽屉 |
 | 日志与结果 | 选择任务查看执行日志、下载文件、执行截图 |
 | 系统设置 | 并发上限、默认超时、重试次数、保活/无头、下载与截图目录、日志保留天数、访问令牌（保存/测试/清除） |
 
@@ -674,7 +675,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 279 passed, 9 skipped（含审查修复回归与示例 Workflow 守护：写门禁、422 信封、404/409 语义、超时判 TIMEOUT、计划暂停补跑、版本继承停用态、complete_demo 可校验等） |
+| 单元测试 | 282 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组等） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 43 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

@@ -52,6 +52,44 @@ def list_tasks(
     }
 
 
+@router.get("/batches")
+def list_task_batches(
+    profile: str | None = None,
+    workflow: str | None = None,
+    status: str | None = None,
+    schedule_id: str | None = None,
+    limit: int = 20,
+    engine: BrowserAgentEngine = Depends(get_engine),
+) -> dict:
+    """任务中心分组视图：一次触发 = 一行，手动提交归入 ungrouped。"""
+    if status:
+        try:
+            TaskStatus(status)
+        except ValueError as exc:
+            raise ValueError(
+                f"status 取值非法: {status}，可选 {[item.value for item in TaskStatus]}"
+            ) from exc
+
+    data = engine.list_task_batches(
+        profile_id=profile,
+        workflow_id=workflow,
+        status=status,
+        schedule_id=schedule_id,
+        limit=limit,
+    )
+    items = [
+        {**{key: value for key, value in item.items() if key != "tasks"},
+         "tasks": [task.model_dump(mode="json") for task in item["tasks"]]}
+        for item in data["items"]
+    ]
+    return {
+        "success": True,
+        "items": items,
+        "total": data["total"],
+        "ungrouped": [task.model_dump(mode="json") for task in data["ungrouped"]],
+    }
+
+
 @router.get("/{task_id}")
 def get_task(task_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
     return {"success": True, "task": engine.get_task(task_id).model_dump(mode="json")}

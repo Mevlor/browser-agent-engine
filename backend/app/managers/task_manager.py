@@ -52,6 +52,9 @@ class TaskManager:
         max_runtime_seconds: int | None = None,
         workflow_name: str = "",
         profile_name: str = "",
+        batch_id: str | None = None,
+        schedule_id: str | None = None,
+        schedule_name: str | None = None,
     ) -> TaskInfo:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         record = TaskRecord(
@@ -64,6 +67,9 @@ class TaskManager:
             attempts=0,
             timeout_seconds=timeout_seconds,
             max_runtime_seconds=max_runtime_seconds,
+            batch_id=batch_id,
+            schedule_id=schedule_id,
+            schedule_name=schedule_name,
         )
         with self.db.session() as session:
             session.add(record)
@@ -99,6 +105,87 @@ class TaskManager:
         statement = statement.order_by(TaskRecord.created_at.desc()).limit(max(1, min(limit, 500))).offset(max(0, offset))
         with self.db.session() as session:
             return [self._to_info(r) for r in session.scalars(statement)]
+
+    def list_batches(
+        self,
+        *,
+        profile_id: str | None = None,
+        workflow_id: str | None = None,
+        status: TaskStatus | str | None = None,
+        schedule_id: str | None = None,
+        limit: int = 20,
+        tasks_per_batch: int = 100,
+        ungrouped_limit: int = 20,
+    ) -> dict[str, Any]:
+        """按批次聚合：一次触发 = 一行，手动提交（无 batch_id）单独归组。
+
+        过滤条件（profile / workflow / status / schedule）作用于「批次筛选」与「组内任务」，
+        但组内状态计数按整批统计——这样筛「失败」时仍能看到同批的成功数。
+        """
+        limit = max(1, min(limit, 100))
+        conditions = self._filters(profile_id, workflow_id, status)
+        if schedule_id:
+            conditions.append(TaskRecord.schedule_id == schedule_id)
+        created = TaskRecord.created_at
+
+        with self.db.session() as session:
+            base = select(
+                TaskRecord.batch_id,
+                func.min(created).label("first_at"),
+                func.max(created).label("last_at"),
+                func.count().label("total"),
+            ).where(TaskRecord.batch_id.is_not(None))
+            for condition in conditions:
+                base = base.where(condition)
+            rows = session.execute(
+                base.group_by(TaskRecord.batch_id).order_by(func.min(created).desc()).limit(limit)
+            ).all()
+            batch_ids = [row[0] for row in rows]
+
+            counts: dict[str, dict[str, int]] = {}
+            tasks_by_batch: dict[str, list[TaskInfo]] = {}
+            if batch_ids:
+                for batch, task_status, amount in session.execute(
+                    select(TaskRecord.batch_id, TaskRecord.status, func.count())
+                    .where(TaskRecord.batch_id.in_(batch_ids))
+                    .group_by(TaskRecord.batch_id, TaskRecord.status)
+                ).all():
+                    counts.setdefault(batch, {})[task_status] = int(amount)
+
+                child = select(TaskRecord).where(TaskRecord.batch_id.in_(batch_ids))
+                for condition in conditions:
+                    child = child.where(condition)
+                for record in session.scalars(child.order_by(created.asc())):
+                    tasks_by_batch.setdefault(record.batch_id or "", []).append(self._to_info(record))
+
+            items: list[dict[str, Any]] = []
+            for batch_id, first_at, last_at, total in rows:
+                tasks = tasks_by_batch.get(batch_id, [])[:tasks_per_batch]
+                head = tasks[0] if tasks else None
+                items.append(
+                    {
+                        "batch_id": batch_id,
+                        "trigger_at": _as_utc(first_at),
+                        "last_at": _as_utc(last_at),
+                        "total": int(total),
+                        "counts": counts.get(batch_id, {}),
+                        "workflow_id": head.workflow_id if head else None,
+                        "workflow_name": head.workflow_name if head else "",
+                        "schedule_id": head.schedule_id if head else None,
+                        "schedule_name": head.schedule_name if head else None,
+                        "tasks": tasks,
+                    }
+                )
+
+            manual = select(TaskRecord).where(TaskRecord.batch_id.is_(None))
+            for condition in conditions:
+                manual = manual.where(condition)
+            ungrouped = [
+                self._to_info(record)
+                for record in session.scalars(manual.order_by(created.desc()).limit(ungrouped_limit))
+            ]
+
+        return {"items": items, "ungrouped": ungrouped, "total": len(items)}
 
     def count_tasks(
         self,
@@ -383,6 +470,9 @@ class TaskManager:
             started_at=_as_utc(record.started_at),
             finished_at=_as_utc(record.finished_at),
             duration_seconds=_duration(record.started_at, record.finished_at),
+            batch_id=record.batch_id,
+            schedule_id=record.schedule_id,
+            schedule_name=record.schedule_name,
         )
 
 

@@ -128,7 +128,7 @@ def test_schedule_runner_defers_when_scheduler_paused(pm) -> None:
         record.next_run_at = past
         session.commit()
 
-    def submit(profile_id, workflow_id, params):
+    def submit(profile_id, workflow_id, params, **kwargs):
         raise SchedulerPaused()
 
     runner = ScheduleRunner(manager, submit)

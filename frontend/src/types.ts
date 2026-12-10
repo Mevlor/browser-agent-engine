@@ -70,6 +70,23 @@ export interface Task {
   started_at: string | null;
   finished_at: string | null;
   duration_seconds: number | null;
+  batch_id?: string | null;
+  schedule_id?: string | null;
+  schedule_name?: string | null;
+}
+
+/** 一次触发形成的批次（任务中心分组视图的一行） */
+export interface TaskBatch {
+  batch_id: string;
+  trigger_at: string | null;
+  last_at: string | null;
+  total: number;
+  counts: Partial<Record<TaskStatus, number>>;
+  workflow_id: string | null;
+  workflow_name: string | null;
+  schedule_id: string | null;
+  schedule_name: string | null;
+  tasks: Task[];
 }
 
 export interface TaskLog {

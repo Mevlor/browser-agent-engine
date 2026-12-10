@@ -200,6 +200,9 @@ class TaskScheduler:
         workflow_version: str | None = None,
         timeout: int | None = None,
         max_runtime: int | None = None,
+        batch_id: str | None = None,
+        schedule_id: str | None = None,
+        schedule_name: str | None = None,
     ) -> TaskInfo:
         with self._lock:
             if not self._started or self._stopping:
@@ -246,6 +249,9 @@ class TaskScheduler:
             max_runtime_seconds=int(hard_limit),
             workflow_name=info.name or "",
             profile_name=profile.name or "",
+            batch_id=batch_id,
+            schedule_id=schedule_id,
+            schedule_name=schedule_name,
         )
         self._enqueue(task.id, profile.id)
         return self._tm.get_task(task.id)

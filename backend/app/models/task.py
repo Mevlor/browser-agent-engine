@@ -66,6 +66,10 @@ class TaskInfo(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     duration_seconds: float | None = None
+    #: 批次与触发来源（手动提交时为空）
+    batch_id: str | None = None
+    schedule_id: str | None = None
+    schedule_name: str | None = None
 
     @property
     def is_terminal(self) -> bool:

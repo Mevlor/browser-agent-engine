@@ -737,8 +737,24 @@ class BrowserAgentEngine:
         return self.credential_store.list_meta()
 
     # ---------------------------- 计划任务 ----------------------------
-    def _run_scheduled_workflow(self, profile_id: str, workflow_id: str, params: dict[str, Any]):
-        return self.submit_task(profile_id=profile_id, workflow_id=workflow_id, params=params)
+    def _run_scheduled_workflow(
+        self,
+        profile_id: str,
+        workflow_id: str,
+        params: dict[str, Any],
+        *,
+        batch_id: str | None = None,
+        schedule_id: str | None = None,
+        schedule_name: str | None = None,
+    ):
+        return self.submit_task(
+            profile_id=profile_id,
+            workflow_id=workflow_id,
+            params=params,
+            batch_id=batch_id,
+            schedule_id=schedule_id,
+            schedule_name=schedule_name,
+        )
 
     def list_schedules(self) -> list[dict[str, Any]]:
         return self.schedule_manager.list()
@@ -776,6 +792,10 @@ class BrowserAgentEngine:
         workflow_version: str | None = None,
         timeout: int | None = None,
         max_runtime: int | None = None,
+        *,
+        batch_id: str | None = None,
+        schedule_id: str | None = None,
+        schedule_name: str | None = None,
     ) -> TaskInfo:
         return self._annotate_task(
             self.scheduler.submit(
@@ -785,8 +805,36 @@ class BrowserAgentEngine:
                 workflow_version=workflow_version,
                 timeout=timeout,
                 max_runtime=max_runtime,
+                batch_id=batch_id,
+                schedule_id=schedule_id,
+                schedule_name=schedule_name,
             )
         )
+
+    def list_task_batches(
+        self,
+        *,
+        profile_id: str | None = None,
+        workflow_id: str | None = None,
+        status: TaskStatus | str | None = None,
+        schedule_id: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """任务中心分组视图：一次触发一行，手动提交归入 ungrouped。"""
+        result = self.tm.list_batches(
+            profile_id=profile_id,
+            workflow_id=workflow_id,
+            status=status,
+            schedule_id=schedule_id,
+            limit=limit,
+        )
+        for item in result["items"]:
+            self._annotate_tasks(item["tasks"])
+            head = item["tasks"][0] if item["tasks"] else None
+            if head is not None:
+                item["workflow_name"] = head.workflow_name
+        result["ungrouped"] = self._annotate_tasks(result["ungrouped"])
+        return result
 
     def get_task(self, task_id: str) -> TaskInfo:
         return self._annotate_task(self.tm.get_task(task_id))

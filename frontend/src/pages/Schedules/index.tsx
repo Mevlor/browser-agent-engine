@@ -359,11 +359,18 @@ export default function Schedules() {
     },
     {
       title: '操作',
-      width: 170,
+      width: 220,
       render: (_, record) => (
         <Space size={4}>
           <Button size="small" type="link" onClick={() => void runNow(record)}>
             立即运行
+          </Button>
+          <Button
+            size="small"
+            type="link"
+            onClick={() => navigate(`/tasks?schedule=${encodeURIComponent(record.id)}&view=batch`)}
+          >
+            任务记录
           </Button>
           <Button size="small" type="link" onClick={() => openEdit(record)}>
             编辑

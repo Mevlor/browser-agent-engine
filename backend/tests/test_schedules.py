@@ -188,7 +188,7 @@ def test_legacy_schedule_rows_backfill_cron(tmp_path) -> None:
 def test_runner_fires_once_and_advances(manager, pm) -> None:
     fired: list[tuple[str, str, dict]] = []
 
-    def submit(profile_id, workflow_id, params):
+    def submit(profile_id, workflow_id, params, **kwargs):
         fired.append((profile_id, workflow_id, params))
         return SimpleNamespace(id=f"task_{len(fired)}")
 
@@ -214,7 +214,7 @@ def test_runner_fires_once_and_advances(manager, pm) -> None:
 
 
 def test_runner_records_error_and_advances(manager, pm) -> None:
-    def submit(profile_id, workflow_id, params):
+    def submit(profile_id, workflow_id, params, **kwargs):
         raise ValueError("profile 不可用")
 
     runner = ScheduleRunner(manager, submit)

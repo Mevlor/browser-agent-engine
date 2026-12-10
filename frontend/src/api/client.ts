@@ -11,6 +11,7 @@ import type {
   ScheduleInfo,
   SystemStatus,
   Task,
+  TaskBatch,
   TaskLog,
   TaskResult,
   TaskStatus,
@@ -144,6 +145,16 @@ export const api = {
   }): Promise<{ items: Task[]; total: number }> => {
     const data = (await http.get('/tasks', { params })).data;
     return { items: data.items, total: data.total };
+  },
+  listTaskBatches: async (params: {
+    profile?: string;
+    workflow?: string;
+    status?: TaskStatus | string;
+    schedule_id?: string;
+    limit?: number;
+  }): Promise<{ items: TaskBatch[]; ungrouped: Task[]; total: number }> => {
+    const data = (await http.get('/tasks/batches', { params })).data;
+    return { items: data.items, ungrouped: data.ungrouped, total: data.total };
   },
   // 下载走带令牌的请求再落成 Blob：window.open 无法携带 X-Auth-Token，启用令牌后会 401
   downloadWorkflowExport: async (id: string, version?: string): Promise<void> => {

@@ -54,6 +54,16 @@ class Database:
             if columns and "max_runtime_seconds" not in columns:
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN max_runtime_seconds INTEGER")
 
+            # tasks：批次与触发来源（任务中心按批次分组）
+            if columns and "batch_id" not in columns:
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN batch_id VARCHAR(96)")
+                conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_tasks_batch_id ON tasks(batch_id)")
+            if columns and "schedule_id" not in columns:
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN schedule_id VARCHAR(64)")
+                conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_tasks_schedule_id ON tasks(schedule_id)")
+            if columns and "schedule_name" not in columns:
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN schedule_name VARCHAR(128)")
+
             # schedules：升级为 cron 驱动（mode + cron），旧数据回填
             sched_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(schedules)")}
             if sched_cols and "cron" not in sched_cols:

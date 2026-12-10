@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -44,11 +45,24 @@ class ScheduleRunner:
             self._thread = None
 
     def tick(self) -> int:
-        """处理一轮到点计划，返回触发条数。"""
+        """处理一轮到点计划，返回触发条数。
+
+        同一轮里同一 Workflow 的任务共享一个批次号：任务中心据此把「一次触发的多账号」
+        折成一行，展开才看每个 Profile 的明细。
+        """
         fired = 0
+        stamp = time.strftime("%Y%m%d%H%M%S")
         for schedule in self._manager.due():
+            batch_id = f"{schedule['workflow_id']}@{stamp}"
             try:
-                task = self._submit(schedule["profile_id"], schedule["workflow_id"], schedule["params"])
+                task = self._submit(
+                    schedule["profile_id"],
+                    schedule["workflow_id"],
+                    schedule["params"],
+                    batch_id=batch_id,
+                    schedule_id=schedule["id"],
+                    schedule_name=schedule.get("name") or "",
+                )
                 self._manager.mark_run(schedule["id"], task_id=getattr(task, "id", None))
                 self._deferred.discard(schedule["id"])
                 self._log.info(f"计划触发 {schedule['id']}（{schedule['name']}）-> 任务 {getattr(task, 'id', None)}")
@@ -68,7 +82,15 @@ class ScheduleRunner:
     def run_now(self, schedule_id: str) -> dict[str, Any]:
         """手动立即运行：提交任务、记录结果，但不改变计划的下次运行时间。"""
         schedule = self._manager.get(schedule_id)
-        task = self._submit(schedule["profile_id"], schedule["workflow_id"], schedule["params"])
+        batch_id = f"{schedule['workflow_id']}@manual-{time.strftime('%Y%m%d%H%M%S')}"
+        task = self._submit(
+            schedule["profile_id"],
+            schedule["workflow_id"],
+            schedule["params"],
+            batch_id=batch_id,
+            schedule_id=schedule["id"],
+            schedule_name=schedule.get("name") or "",
+        )
         self._manager.mark_run(schedule_id, task_id=getattr(task, "id", None), advance=False)
         return {"task_id": getattr(task, "id", None), "schedule": self._manager.get(schedule_id)}
 
