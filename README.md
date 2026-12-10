@@ -148,6 +148,7 @@ Browser Agent Engine/
 │   ├── ecommerce/
 │   │   ├── export_orders/              # manifest.json + workflow.py + README.md
 │   │   └── sync_products/
+│   ├── examples/complete_demo/         # 覆盖全部操作的参考实现（离线可跑）
 │   └── utility/wait/                   # 调试用：等待/响应取消，验证超时与取消
 └── README.md
 ```
@@ -673,7 +674,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 275 passed, 9 skipped（含审查修复回归：写门禁、422 信封、404/409 语义、超时判 TIMEOUT、计划暂停补跑、版本继承停用态等） |
+| 单元测试 | 279 passed, 9 skipped（含审查修复回归与示例 Workflow 守护：写门禁、422 信封、404/409 语义、超时判 TIMEOUT、计划暂停补跑、版本继承停用态、complete_demo 可校验等） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 43 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

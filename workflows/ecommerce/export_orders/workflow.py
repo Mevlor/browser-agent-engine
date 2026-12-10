@@ -69,7 +69,9 @@ def execute(tab, params, context):
         parsed = [_parse_date(row[date_column]) if date_column < len(row) else None for row in rows]
         valid = [d for d in parsed if d is not None]
         if len(valid) >= len(rows) / 2:
-            filtered = [row for row, d in zip(rows, parsed) if d is not None and start <= d <= end]
+            filtered = [
+                row for row, d in zip(rows, parsed, strict=False) if d is not None and start <= d <= end
+            ]
             context.log(f"按「{headers[date_column]}」过滤: {len(rows)} -> {len(filtered)} 行")
         else:
             context.log(f"列「{headers[date_column]}」日期解析率过低，改为导出全部行", "WARNING")

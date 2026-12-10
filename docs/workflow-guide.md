@@ -209,7 +209,15 @@ def execute(tab, params, context):
 ### 6.7 必须遵守
 
 1. **`tab.get(url)` 失败返回 False**，必须显式判断并 raise，否则失败会被当成成功。
-2. **`run_js` 必须传 `as_expr=True`**，否则脚本被包成 `function(){}` 且没有 return，永远拿到 `None`。
+2. **`run_js` 的 `as_expr` 决定脚本形态**：`as_expr=True` 时脚本是**表达式**，不能再写 `return`
+   （写 `return` 会报 `SyntaxError: Illegal return statement`）；`as_expr=False`（默认）时脚本按语句执行，
+   可以写 `return` 拿返回值。三种写法对照：
+
+   ```python
+   tab.run_js("document.title", as_expr=True)                  # 表达式，直接给值
+   tab.run_js("return document.title")                         # 语句 + return，也给值
+   tab.run_js("document.body.style.zoom = 0.9")                # 纯副作用，不取值
+   ```
 3. **`ele(locator, index=1)` 的 index 从 1 开始**，不是 0。
 4. **`elem.input(vals, clear=False)` 默认追加**，要替换先 `clear=True`。
 5. **`elem.text` / `elem.value` / `elem.html` 是属性**，不要加括号。

@@ -1,0 +1,59 @@
+{
+  "id": "examples/complete_demo",
+  "name": "完整示例：覆盖全部操作",
+  "version": "1.0.0",
+  "category": "examples",
+  "description": "离线可跑的示例：用本地夹具页面覆盖 Context、tab、元素、等待器、iframe、动作链、上传、监听、截图与产物登记。真实站点的写法见代码注释。",
+  "entry": "workflow.py",
+  "function": "execute",
+  "timeout": 120,
+  "max_runtime": 300,
+  "params": {
+    "title": {
+      "type": "string",
+      "required": true,
+      "description": "本次运行的标题，写进日志与结果"
+    },
+    "rows": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 10,
+      "description": "夹具表格要读取的行数上限"
+    },
+    "ratio": {
+      "type": "number",
+      "default": 0.5,
+      "minimum": 0,
+      "maximum": 1,
+      "description": "浮点参数示例：进度比例"
+    },
+    "verbose": {
+      "type": "boolean",
+      "default": true,
+      "description": "是否输出详细日志"
+    },
+    "tags": {
+      "type": "array",
+      "default": ["demo", "example"],
+      "min_length": 1,
+      "description": "数组参数示例"
+    },
+    "options": {
+      "type": "object",
+      "default": {"retries": 2},
+      "description": "对象参数示例，执行时原样传入"
+    },
+    "credential_alias": {
+      "type": "string",
+      "default": "",
+      "allow_blank": true,
+      "description": "可选：凭据代号。示例不强制，留空则跳过"
+    },
+    "enable_network_demo": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否额外访问一个真实网址，演示网络监听（默认关闭，保持离线）"
+    }
+  }
+}
