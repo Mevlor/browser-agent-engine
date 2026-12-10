@@ -20,7 +20,7 @@ import {
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
@@ -143,6 +143,16 @@ export default function Schedules() {
   const mode = Form.useWatch('mode', form) ?? 'daily';
   const selectedProfiles = Form.useWatch('profile_ids', form) ?? [];
   const selectedWorkflow = Form.useWatch('workflow_id', form);
+  // 公共参数（用户填的 JSON）解析后用于提示「留空会继承什么」
+  const publicParamsRaw = Form.useWatch('params', form) ?? '{}';
+  const publicParams = useMemo(() => {
+    try {
+      const parsed = JSON.parse(publicParamsRaw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }, [publicParamsRaw]);
   const weekdays = Form.useWatch('weekdays', form) ?? [];
   const minuteValue = Form.useWatch('minute', form) ?? 0;
   const hourValue = Form.useWatch('hour', form) ?? 0;
@@ -693,15 +703,28 @@ export default function Schedules() {
           style={{ marginBottom: 12 }}
         />
         <Form form={overrideForm} layout="vertical" preserve={false}>
-          {Object.entries(workflowSpecs()).map(([key, spec]) => (
-            <Form.Item key={key} name={key} label={`${key}（${spec.type}）`} style={{ marginBottom: 12 }}>
-              {spec.type === 'boolean' ? (
-                <Switch />
-              ) : (
-                <Input placeholder={spec.description || '留空 = 用公共参数'} />
-              )}
-            </Form.Item>
-          ))}
+          {Object.entries(workflowSpecs()).map(([key, spec]) => {
+            const inherited = publicParams[key];
+            const hint =
+              inherited === undefined || inherited === null || inherited === ''
+                ? spec.description || '留空 = 用公共参数'
+                : `留空继承公共值：${typeof inherited === 'object' ? JSON.stringify(inherited) : String(inherited)}`;
+            return (
+              <Form.Item
+                key={key}
+                name={key}
+                label={`${key}（${spec.type}）`}
+                style={{ marginBottom: 12 }}
+                extra={
+                  spec.type === 'boolean' && inherited !== undefined
+                    ? `不拨动 = 继承公共值 ${String(inherited)}`
+                    : undefined
+                }
+              >
+                {spec.type === 'boolean' ? <Switch /> : <Input placeholder={hint} />}
+              </Form.Item>
+            );
+          })}
           {Object.keys(workflowSpecs()).length === 0 && (
             <Typography.Text type="secondary">这个 Workflow 的 manifest 没有声明参数</Typography.Text>
           )}
