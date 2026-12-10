@@ -160,18 +160,18 @@ export default function Schedules() {
   const minuteInterval = Form.useWatch('minute_interval', form) ?? 1;
   const hourInterval = Form.useWatch('hour_interval', form) ?? 1;
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       setItems(await api.listSchedules());
     } catch (error) {
       message.error(extractError(error));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [message]);
 
-  usePolling(load, 10000);
+  usePolling(() => load(true), 10000);
 
   useEffect(() => {
     Promise.all([api.listWorkflows({ limit: 500 }), api.listProfiles({ limit: 500 })])

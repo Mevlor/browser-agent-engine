@@ -114,9 +114,10 @@ export default function Tasks() {
   const loadSeq = useRef(0);
   const detailSeq = useRef(0);
 
-  const load = async () => {
+  // silent=true 用于轮询：不闪加载图标，只在手动刷新/切换筛选时显示
+  const load = async (silent = false) => {
     const seq = ++loadSeq.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const result = await api.listTasks({
         profile: filters.profile,
@@ -131,14 +132,14 @@ export default function Tasks() {
     } catch (exc) {
       if (seq === loadSeq.current) message.error(extractError(exc));
     } finally {
-      if (seq === loadSeq.current) setLoading(false);
+      if (seq === loadSeq.current && !silent) setLoading(false);
     }
   };
 
   // 分组视图：服务端按批次聚合，手动提交（无批次）单独一组
-  const loadBatches = async () => {
+  const loadBatches = async (silent = false) => {
     const seq = ++batchSeq.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const result = await api.listTaskBatches({
         profile: filters.profile,
@@ -153,14 +154,14 @@ export default function Tasks() {
     } catch (exc) {
       if (seq === batchSeq.current) message.error(extractError(exc));
     } finally {
-      if (seq === batchSeq.current) setLoading(false);
+      if (seq === batchSeq.current && !silent) setLoading(false);
     }
   };
 
-  const activeLoad = view === 'batch' ? loadBatches : load;
+  const activeLoad = (silent = false) => (view === 'batch' ? loadBatches(silent) : load(silent));
 
   useEffect(() => {
-    void activeLoad();
+    void activeLoad(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, filters, page, pageSize, scheduleId]);
 
@@ -169,7 +170,7 @@ export default function Tasks() {
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
-  usePolling(activeLoad, 4000);
+  usePolling(() => activeLoad(true), 4000);
 
   useEffect(() => {
     Promise.all([api.listProfiles({ limit: 500 }), api.listWorkflows({ limit: 500 })])
