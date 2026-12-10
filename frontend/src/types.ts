@@ -242,6 +242,9 @@ export interface LibModuleMeta {
   name: string;
   size: number;
   updated_at: string | null;
+  /** 引用该模块的 Workflow 数量与清单（静态扫描 import 得出） */
+  ref_count: number;
+  used_by: string[];
 }
 
 export interface ScheduleTarget {

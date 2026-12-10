@@ -19,7 +19,15 @@ const { Sider, Header, Content } = Layout;
 const MENU = [
   { key: '/', icon: <DashboardOutlined />, label: <Link to="/">总览</Link> },
   { key: '/profiles', icon: <ApiOutlined />, label: <Link to="/profiles">Profile 管理</Link> },
-  { key: '/workflows', icon: <ThunderboltOutlined />, label: <Link to="/workflows">Workflow 管理</Link> },
+  {
+    key: 'assets',
+    icon: <ThunderboltOutlined />,
+    label: '资产',
+    children: [
+      { key: '/workflows', label: <Link to="/workflows">Workflow 资产</Link> },
+      { key: '/workflows/lib', label: <Link to="/workflows/lib">公共步骤库</Link> },
+    ],
+  },
   { key: '/tasks', icon: <PlayCircleOutlined />, label: <Link to="/tasks">Task 任务中心</Link> },
   { key: '/schedules', icon: <FieldTimeOutlined />, label: <Link to="/schedules">计划任务</Link> },
   { key: '/logs', icon: <FileTextOutlined />, label: <Link to="/logs">日志与结果</Link> },
@@ -30,7 +38,8 @@ const MENU = [
 const TITLES: Record<string, string> = {
   '/': '总览',
   '/profiles': 'Profile 管理',
-  '/workflows': 'Workflow 管理',
+  '/workflows': 'Workflow 资产',
+  '/workflows/lib': '公共步骤库',
   '/tasks': 'Task 任务中心',
   '/schedules': '计划任务',
   '/logs': '日志与结果',
@@ -40,6 +49,7 @@ const TITLES: Record<string, string> = {
 
 export default function AppLayout() {
   const location = useLocation();
+  const [openKeys, setOpenKeys] = useState<string[]>(['assets']);
   const [online, setOnline] = useState(false);
   const [version, setVersion] = useState('');
 
@@ -83,7 +93,14 @@ export default function AppLayout() {
           </Typography.Text>
           <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 12, letterSpacing: 1 }}>ENGINE</div>
         </div>
-        <Menu theme="dark" mode="inline" selectedKeys={[location.pathname]} items={MENU} />
+        <Menu
+          theme="dark"
+          mode="inline"
+          selectedKeys={[location.pathname]}
+          openKeys={openKeys}
+          onOpenChange={(keys) => setOpenKeys(keys as string[])}
+          items={MENU}
+        />
       </Sider>
       <Layout>
         <Header

@@ -1,4 +1,4 @@
-import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag } from 'antd';
+import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -16,6 +16,7 @@ export default function LibModules() {
   const [source, setSource] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editingRefs, setEditingRefs] = useState<string[]>([]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -34,6 +35,7 @@ export default function LibModules() {
 
   const openNew = () => {
     setIsNew(true);
+    setEditingRefs([]);
     setName('');
     setSource('"""公共步骤：说明用途与用法。"""\n\n\ndef helper():\n    ...\n');
     setEditorOpen(true);
@@ -43,6 +45,7 @@ export default function LibModules() {
     try {
       const module = await api.getLibModule(record.name);
       setIsNew(false);
+      setEditingRefs(record.used_by ?? []);
       setName(module.name);
       setSource(module.source);
       setEditorOpen(true);
@@ -75,6 +78,19 @@ export default function LibModules() {
       title: '模块',
       dataIndex: 'name',
       render: (value: string) => <Tag>_lib/{value}</Tag>,
+    },
+    {
+      title: '被引用',
+      dataIndex: 'ref_count',
+      width: 110,
+      render: (count: number, record) =>
+        count > 0 ? (
+          <Tooltip title={record.used_by.join('、')}>
+            <Tag color="blue">{count} 个流程</Tag>
+          </Tooltip>
+        ) : (
+          <Tag>未引用</Tag>
+        ),
     },
     {
       title: '大小',
@@ -129,6 +145,14 @@ export default function LibModules() {
         destroyOnHidden
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          {!isNew && editingRefs.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              message={`该模块正被 ${editingRefs.length} 个流程引用：${editingRefs.join('、')}`}
+              description="保存后它们会立即热重载。公共库不在快照范围内，改坏了不能一键回滚。"
+            />
+          )}
           {isNew && (
             <Input
               value={name}

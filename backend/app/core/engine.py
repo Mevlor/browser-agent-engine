@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import platform
+import re
 import shutil
 import threading
 import uuid
@@ -683,21 +684,62 @@ class BrowserAgentEngine:
         return cleaned
 
     def list_lib_modules(self) -> list[dict[str, Any]]:
-        """公共库模块清单（名称 + 大小 + 修改时间）。"""
+        """公共库模块清单（名称 + 大小 + 修改时间 + 被哪些 Workflow 引用）。
+
+        引用关系靠静态扫描 Workflow 源码里的 `from _lib.x import ...` 得出，
+        用于提示「改这个模块会影响哪几个流程」——改动会热重载，且不在快照范围内。
+        """
         root = self._lib_root()
         items: list[dict[str, Any]] = []
         if not root.is_dir():
             return items
+        usage = self._lib_usage_map()
         for path in sorted(root.rglob("*.py")):
             stat = path.stat()
+            relative = path.relative_to(root).as_posix()
+            module_id = relative[:-3].replace("/", ".")
+            used_by = sorted(
+                workflow_id
+                for workflow_id, imported in usage.items()
+                if any(name == module_id or name.startswith(module_id + ".") for name in imported)
+            )
             items.append(
                 {
-                    "name": path.relative_to(root).as_posix(),
+                    "name": relative,
                     "size": stat.st_size,
                     "updated_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                    "ref_count": len(used_by),
+                    "used_by": used_by,
                 }
             )
         return items
+
+    def _lib_usage_map(self) -> dict[str, set[str]]:
+        """workflow_id -> 它引用到的 _lib 模块名集合。"""
+        pattern = re.compile(
+            r"^\s*(?:from\s+_lib\.([\w.]+)\s+import|import\s+_lib\.([\w.]+))", re.MULTILINE
+        )
+        usage: dict[str, set[str]] = {}
+        for info in self.registry.list_workflows():
+            entry = Path(info.path)
+            directory = entry.parent if entry.suffix else entry
+            imported: set[str] = set()
+            try:
+                sources = list(directory.rglob("*.py"))
+            except OSError:
+                sources = []
+            for source in sources:
+                try:
+                    if source.stat().st_size > 512 * 1024:  # 跳过异常大文件，避免拖慢页面
+                        continue
+                    text = source.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                for match in pattern.finditer(text):
+                    imported.add(match.group(1) or match.group(2))
+            if imported:
+                usage[info.id] = imported
+        return usage
 
     def get_lib_module(self, name: str) -> dict[str, Any]:
         """读取公共库模块源码。"""

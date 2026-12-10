@@ -4,6 +4,7 @@ import TokenGate from './components/TokenGate';
 import AppLayout from './layouts/AppLayout';
 import Credentials from './pages/Credentials';
 import Dashboard from './pages/Dashboard';
+import Lib from './pages/Lib';
 import Logs from './pages/Logs';
 import Profiles from './pages/Profiles';
 import Schedules from './pages/Schedules';
@@ -20,6 +21,7 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/profiles" element={<Profiles />} />
           <Route path="/workflows" element={<Workflows />} />
+          <Route path="/workflows/lib" element={<Lib />} />
           <Route path="/tasks" element={<Tasks />} />
           <Route path="/schedules" element={<Schedules />} />
           <Route path="/logs" element={<Logs />} />

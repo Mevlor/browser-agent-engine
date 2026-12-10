@@ -14,11 +14,11 @@ import {
   Upload,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
 import type { ParamSpec, WorkflowDetail, WorkflowInfo } from '../../types';
-import LibModules from './LibModules';
 
 const PARAM_COLUMNS: ColumnsType<{ name: string; spec: ParamSpec }> = [
   { title: '参数', dataIndex: 'name', width: 160 },
@@ -163,6 +163,9 @@ export default function Workflows() {
         title="Workflow 资产"
         extra={
           <Space>
+            <Link to="/workflows/lib">
+              <Button size="small">公共步骤库</Button>
+            </Link>
             <Button icon={<ReloadOutlined />} size="small" onClick={rescan}>
               重新扫描
             </Button>
@@ -213,10 +216,6 @@ export default function Workflows() {
           }}
         />
       </Card>
-
-      <div style={{ marginTop: 16 }}>
-        <LibModules />
-      </div>
 
       <Drawer
         title={detail ? `${detail.name} (${detail.id}@${detail.version})` : 'Workflow 详情'}
