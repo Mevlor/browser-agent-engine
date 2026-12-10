@@ -512,6 +512,11 @@ class TaskScheduler:
                     self._inflight_ids.pop(task_id, None)
                 if acquired:
                     self._semaphore.release()
+                # 任务结束（无论成败）后按配置关闭浏览器；不占并发许可，避免拖慢其它 Profile
+                try:
+                    self._pm.close_after_task(profile_id)
+                except Exception as exc:  # 关闭失败只记日志，不能让队列线程退出
+                    self._log.warning(f"任务结束关闭 Profile {profile_id} 失败: {exc}")
 
     def _acquire_slot(self) -> str:
         """等待并发许可。返回 ok / paused / stopping，让调用方区分暂停与停止。"""

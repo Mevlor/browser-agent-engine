@@ -68,6 +68,8 @@ class BrowserSettings(BaseModel):
     executable_path: str = ""
     headless: bool = False
     keep_alive: bool = True
+    #: 任务执行完就关闭该 Profile 的浏览器（释放内存；人工启动的会话不受影响）
+    close_after_task: bool = False
     launch_timeout: int = 30
     extra_args: list[str] = Field(default_factory=list)
 

@@ -37,6 +37,7 @@ class SettingsUpdateRequest(BaseModel):
     default_timeout: int | None = None
     retry_times: int | None = None
     keep_alive: bool | None = None
+    close_after_task: bool | None = None
     headless: bool | None = None
     downloads: str | None = None
     screenshots: str | None = None

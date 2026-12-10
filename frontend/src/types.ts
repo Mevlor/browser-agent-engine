@@ -173,6 +173,7 @@ export interface AppSettings {
     executable_path: string;
     headless: boolean;
     keep_alive: boolean;
+    close_after_task: boolean;
     launch_timeout: number;
     extra_args: string[];
   };

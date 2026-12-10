@@ -294,7 +294,9 @@ class BrowserAgentEngine:
         return self._profile_dict(config, self.pm.get_profile_status(config.id))
 
     def start_profile(self, profile_id: str) -> dict[str, Any]:
-        return self._profile_dict(self.pm.get_profile(profile_id), self.pm.start_profile(profile_id))
+        return self._profile_dict(
+            self.pm.get_profile(profile_id), self.pm.start_profile(profile_id, manual=True)
+        )
 
     def stop_profile(self, profile_id: str) -> dict[str, Any]:
         return self._profile_dict(self.pm.get_profile(profile_id), self.pm.stop_profile(profile_id))
@@ -1286,6 +1288,11 @@ class BrowserAgentEngine:
             self.settings.browser.keep_alive = bool(payload["keep_alive"])
             applied.append("browser.keep_alive")
             changed.append("browser.keep_alive")
+
+        if "close_after_task" in payload and payload["close_after_task"] is not None:
+            self.settings.browser.close_after_task = bool(payload["close_after_task"])
+            applied.append("browser.close_after_task")
+            changed.append("browser.close_after_task")
 
         if "headless" in payload and payload["headless"] is not None:
             self.settings.browser.headless = bool(payload["headless"])

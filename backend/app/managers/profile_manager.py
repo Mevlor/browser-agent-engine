@@ -115,6 +115,8 @@ class _ProfileSession:
     lock_handle: FileLock | None = None
     last_error: str | None = None
     current_task_id: str | None = None
+    #: 人工启动（API/MCP）的会话：任务结束不自动关闭，避免打断正在看的人
+    manual: bool = False
     thread_id: int | None = None
     task_lock: threading.Lock = field(default_factory=threading.Lock)
     pool: "_ProfileWorker" = field(init=False)
@@ -379,13 +381,19 @@ class ProfileManager:
         return updated
 
     # ---------------------------- 启动 / 关闭 ----------------------------
-    def start_profile(self, profile_id: str) -> ProfileRuntimeStatus:
+    def start_profile(self, profile_id: str, *, manual: bool = False) -> ProfileRuntimeStatus:
+        """启动浏览器。manual=True 表示人主动启动，任务结束不会被自动关闭。"""
         profile = self.get_profile(profile_id)
         if not profile.enabled:
             raise ProfileDisabled(profile_id)
 
         self._invalidate_status(profile_id)
         session = self._get_or_create_session(profile)
+        with self._guard:
+            # manual 只做「置位」：执行路径的自动启动不能把人工标记清掉，
+            # 否则人工打开的浏览器会被任务结束关闭逻辑收走
+            if manual:
+                session.manual = True
         # 启动动作在 Profile 专属线程执行，天然避免并发重复启动
         return self._run_in_session_thread(session, self._start_in_thread, session, profile)
 
@@ -488,6 +496,31 @@ class ProfileManager:
             except OSError as exc:
                 self._log.warning(f"清理锁文件失败 {path}: {exc}")
 
+    def close_after_task(self, profile_id: str) -> bool:
+        """任务结束后按配置关闭浏览器，释放内存。返回是否真的关闭。
+
+        - 开关关闭（默认）或 Profile 本来没跑：什么都不做；
+        - 人工启动的会话（manual）跳过，避免打断正在看页面的人；
+        - 关闭走 stop_profile（优雅退出 + 杀进程树 + 释放目录锁），登录态留在 user_data_dir。
+        """
+        if not self.settings.browser.close_after_task:
+            return False
+        with self._guard:
+            session = self._sessions.get(profile_id)
+            manual = session.manual if session is not None else False
+        if session is None or session.state != ProfileStatus.RUNNING:
+            return False
+        if manual:
+            self._log.info(f"Profile {profile_id} 由人工启动，任务结束不自动关闭")
+            return False
+        try:
+            self.stop_profile(profile_id)
+            self._log.info(f"任务结束，已关闭 Profile {profile_id} 的浏览器（close_after_task）")
+            return True
+        except Exception as exc:
+            self._log.warning(f"任务结束关闭 Profile {profile_id} 失败: {exc}")
+            return False
+
     def stop_profile(self, profile_id: str) -> ProfileRuntimeStatus:
         profile = self.get_profile(profile_id)
         self._invalidate_status(profile_id)
@@ -500,6 +533,7 @@ class ProfileManager:
             return self.get_profile_status(profile_id)
 
         session.state = ProfileStatus.STOPPING
+        session.manual = False
         error: Exception | None = None
         try:
             self._run_in_session_thread(session, self._close_browser_in_thread, session)

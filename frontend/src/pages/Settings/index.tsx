@@ -32,6 +32,7 @@ const SETTING_LABELS: Record<string, string> = {
   'storage.workflows': 'Workflow 目录',
   'storage.profiles': 'Profile 目录',
   'browser.keep_alive': '浏览器保活',
+  'browser.close_after_task': '任务结束关闭浏览器',
   'browser.headless': '无头模式',
   'server.host': '监听地址',
   'server.port': '监听端口',
@@ -92,6 +93,7 @@ export default function Settings() {
         auto_retry: current.scheduler.auto_retry,
         artifact_retention_days: current.storage.artifact_retention_days,
         keep_alive: current.browser.keep_alive,
+        close_after_task: current.browser.close_after_task,
         headless: current.browser.headless,
         downloads: current.storage.downloads,
         screenshots: current.storage.screenshots,
@@ -255,6 +257,16 @@ export default function Settings() {
                 label="浏览器保活"
                 valuePropName="checked"
                 tooltip="开启后任务结束与引擎退出时保留浏览器进程"
+              >
+                <Switch />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item
+                name="close_after_task"
+                label="任务结束关闭浏览器"
+                valuePropName="checked"
+                tooltip="任务跑完立即关闭该账号的浏览器，释放内存；登录态保存在账号目录，下次启动无需重登。人工启动的浏览器不会被自动关闭"
               >
                 <Switch />
               </Form.Item>
