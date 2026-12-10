@@ -85,7 +85,7 @@ def manager(pm, tmp_settings):
 
 def test_create_interval_computes_next_run(manager) -> None:
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 30}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "schedule_type": "interval", "interval_minutes": 30}
     )
     assert schedule["cron"] == "*/30 * * * *"
     assert schedule["mode"] == "minutely"
@@ -99,7 +99,7 @@ def test_create_interval_computes_next_run(manager) -> None:
 
 def test_create_with_cron_mode(manager) -> None:
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "mode": "weekly", "cron": "30 9 * * 1,3"}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "mode": "weekly", "cron": "30 9 * * 1,3"}
     )
     assert schedule["cron"] == "30 9 * * 1,3"
     assert schedule["mode"] == "weekly"
@@ -108,18 +108,18 @@ def test_create_with_cron_mode(manager) -> None:
     assert (local_next.hour, local_next.minute) == (9, 30)
 
     with pytest.raises(ScheduleInvalid):
-        manager.create({"workflow_id": "a", "profile_id": "p1", "mode": "weekly", "cron": "bad"})
+        manager.create({"workflow_id": "a", "targets": [{"profile_id": "p1"}], "mode": "weekly", "cron": "bad"})
 
 
 def test_validation_and_not_found(manager) -> None:
     with pytest.raises(ScheduleInvalid):
-        manager.create({"workflow_id": "", "profile_id": "p1"})
+        manager.create({"workflow_id": "", "targets": [{"profile_id": "p1"}]})
     with pytest.raises(ScheduleInvalid):
-        manager.create({"workflow_id": "a", "profile_id": "p1", "schedule_type": "cron"})
+        manager.create({"workflow_id": "a", "targets": [{"profile_id": "p1"}], "schedule_type": "cron"})
     with pytest.raises(ScheduleInvalid):
-        manager.create({"workflow_id": "a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 0})
+        manager.create({"workflow_id": "a", "targets": [{"profile_id": "p1"}], "schedule_type": "interval", "interval_minutes": 0})
     with pytest.raises(ScheduleInvalid):
-        manager.create({"workflow_id": "a", "profile_id": "p1", "mode": "bogus", "cron": "0 9 * * *"})
+        manager.create({"workflow_id": "a", "targets": [{"profile_id": "p1"}], "mode": "bogus", "cron": "0 9 * * *"})
     with pytest.raises(ScheduleNotFound):
         manager.get("sch_missing")
     assert manager.delete("sch_missing") is False
@@ -127,7 +127,7 @@ def test_validation_and_not_found(manager) -> None:
 
 def test_update_recomputes_next_run(manager) -> None:
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "schedule_type": "daily", "time_of_day": "09:00"}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "schedule_type": "daily", "time_of_day": "09:00"}
     )
     daily_next = schedule["next_run_at"]
 
@@ -194,7 +194,7 @@ def test_runner_fires_once_and_advances(manager, pm) -> None:
 
     runner = ScheduleRunner(manager, submit)
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 60}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "schedule_type": "interval", "interval_minutes": 60}
     )
 
     # 手工把下次运行拨到过去，模拟到点
@@ -219,7 +219,7 @@ def test_runner_records_error_and_advances(manager, pm) -> None:
 
     runner = ScheduleRunner(manager, submit)
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 60}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "schedule_type": "interval", "interval_minutes": 60}
     )
     from app.database.models import ScheduleRecord
 
@@ -228,10 +228,47 @@ def test_runner_records_error_and_advances(manager, pm) -> None:
         record.next_run_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
         session.commit()
 
-    assert runner.tick() == 1
+    assert runner.tick() == 0  # 没有账号提交成功
     detail = manager.get(schedule["id"])
     assert "profile 不可用" in (detail["last_error"] or "")
     assert runner.tick() == 0  # 失败也推进，不会每轮重试
+
+
+def test_runner_fans_out_to_each_target_with_override(manager, pm) -> None:
+    """一条计划带多个账号：逐个提交、共享批次、账号级参数覆盖公共参数。"""
+    calls: list[dict] = []
+
+    def submit(profile_id, workflow_id, params, **kwargs):
+        calls.append({"profile": profile_id, "params": params, **kwargs})
+        return SimpleNamespace(id=f"task_{len(calls)}")
+
+    runner = ScheduleRunner(manager, submit)
+    schedule = manager.create(
+        {
+            "workflow_id": "demo/a",
+            "params": {"start_date": "2026-12-01"},
+            "targets": [
+                {"profile_id": "p1"},
+                {"profile_id": "p2", "params": {"shop": "b"}},
+            ],
+            "cron": "0 9 * * *",
+        }
+    )
+    from app.database.models import ScheduleRecord
+
+    with pm.db.session() as session:
+        record = session.get(ScheduleRecord, schedule["id"])
+        record.next_run_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+        session.commit()
+
+    assert runner.tick() == 2
+    assert [call["profile"] for call in calls] == ["p1", "p2"]
+    assert calls[0]["params"] == {"start_date": "2026-12-01"}
+    assert calls[1]["params"] == {"start_date": "2026-12-01", "shop": "b"}
+    assert len({call["batch_id"] for call in calls}) == 1, "同一批次的账号应共享 batch_id"
+    detail = manager.get(schedule["id"])
+    assert detail["last_task_id"] == "task_1"
+    assert detail["profile_ids"] == ["p1", "p2"]
 
 
 # ---------------------------- API ----------------------------
@@ -258,7 +295,7 @@ def test_schedule_api_roundtrip(client, tmp_settings) -> None:
         json={
             "name": "每天九点",
             "workflow_id": "demo/sched",
-            "profile_id": "sched_p",
+            "targets": [{"profile_id": "sched_p"}],
             "params": {},
             "schedule_type": "daily",
             "time_of_day": "09:00",
@@ -282,7 +319,7 @@ def test_schedule_api_roundtrip(client, tmp_settings) -> None:
     # cron 模式创建 + 非法 cron 400
     resp = client.post(
         "/api/schedules",
-        json={"workflow_id": "demo/sched", "profile_id": "sched_p", "mode": "weekly", "cron": "30 9 * * 1,3"},
+        json={"workflow_id": "demo/sched", "targets": [{"profile_id": "sched_p"}], "mode": "weekly", "cron": "30 9 * * 1,3"},
     )
     assert resp.status_code == 201
     weekly_id = resp.json()["schedule"]["id"]
@@ -290,7 +327,7 @@ def test_schedule_api_roundtrip(client, tmp_settings) -> None:
     assert resp.json()["schedule"]["mode"] == "weekly"
     bad = client.post(
         "/api/schedules",
-        json={"workflow_id": "demo/sched", "profile_id": "sched_p", "cron": "not a cron"},
+        json={"workflow_id": "demo/sched", "targets": [{"profile_id": "sched_p"}], "cron": "not a cron"},
     )
     assert bad.status_code == 400
     assert "cron" in bad.json()["error"]["message"]
@@ -301,6 +338,6 @@ def test_schedule_api_roundtrip(client, tmp_settings) -> None:
 
     # 未知 Workflow 提前拒绝；未知计划 404
     assert client.post(
-        "/api/schedules", json={"workflow_id": "no/such", "profile_id": "sched_p"}
+        "/api/schedules", json={"workflow_id": "no/such", "targets": [{"profile_id": "sched_p"}]}
     ).status_code == 404
     assert client.put("/api/schedules/sch_nope", json={"enabled": True}).status_code == 404

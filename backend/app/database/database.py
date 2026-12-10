@@ -82,6 +82,23 @@ class Database:
                     "mode = 'daily' WHERE schedule_type = 'daily' AND cron = ''"
                 )
 
+            # schedules：一条计划绑定多个账号（targets 列表），去掉单账号 profile_id
+            if sched_cols and "targets" not in sched_cols:
+                conn.exec_driver_sql("ALTER TABLE schedules RENAME TO schedules_old")
+                conn.exec_driver_sql("DROP INDEX IF EXISTS ix_schedules_next_run")
+                Base.metadata.tables["schedules"].create(conn)
+                conn.exec_driver_sql(
+                    "INSERT INTO schedules (id, name, workflow_id, targets, params, "
+                    "schedule_type, interval_minutes, time_of_day, mode, cron, enabled, "
+                    "next_run_at, last_run_at, last_task_id, last_error, created_at, updated_at) "
+                    "SELECT id, name, workflow_id, "
+                    "'[{\"profile_id\":\"' || profile_id || '\"}]', "
+                    "params, schedule_type, interval_minutes, time_of_day, mode, cron, enabled, "
+                    "next_run_at, last_run_at, last_task_id, last_error, created_at, updated_at "
+                    "FROM schedules_old"
+                )
+                conn.exec_driver_sql("DROP TABLE schedules_old")
+
     @contextmanager
     def session(self) -> Iterator[Session]:
         session = self._session_factory()

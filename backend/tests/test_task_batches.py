@@ -111,9 +111,9 @@ def test_runner_shares_batch_within_one_tick(manager, pm) -> None:
 
     runner = ScheduleRunner(manager, submit)
     schedules = [
-        manager.create({"workflow_id": "demo/a", "profile_id": "p1", "cron": "*/5 * * * *"}),
-        manager.create({"workflow_id": "demo/a", "profile_id": "p2", "cron": "*/5 * * * *"}),
-        manager.create({"workflow_id": "demo/b", "profile_id": "p3", "cron": "*/5 * * * *"}),
+        manager.create({"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "cron": "*/5 * * * *"}),
+        manager.create({"workflow_id": "demo/a", "targets": [{"profile_id": "p2"}], "cron": "*/5 * * * *"}),
+        manager.create({"workflow_id": "demo/b", "targets": [{"profile_id": "p3"}], "cron": "*/5 * * * *"}),
     ]
     from datetime import datetime, timezone
 
@@ -132,3 +132,42 @@ def test_runner_shares_batch_within_one_tick(manager, pm) -> None:
     assert len(a_batches) == 1, "同一 Workflow 的并发任务应共用一个批次"
     assert a_batches != b_batches
     assert all(call["schedule_id"] in {s["id"] for s in schedules} for call in calls)
+
+
+def test_schedule_fanout_creates_one_batch(ctx) -> None:
+    """一条计划带两个账号：立即运行后产生 2 个任务、1 个批次，参数各自覆盖。"""
+    client, engine = ctx
+    make_profile(engine.pm, "acc_a", 29621)
+    make_profile(engine.pm, "acc_b", 29622)
+    engine.registry.scan_workflows()
+
+    created = client.post(
+        "/api/schedules",
+        json={
+            "name": "并发回声",
+            "workflow_id": "demo/echo",
+            "targets": [
+                {"profile_id": "acc_a"},
+                {"profile_id": "acc_b", "params": {"msg": "b"}},
+            ],
+            "params": {"msg": "a"},
+            "cron": "0 9 * * *",
+        },
+    )
+    assert created.status_code == 201, created.text
+    schedule = created.json()["schedule"]
+    assert schedule["profile_ids"] == ["acc_a", "acc_b"]
+
+    assert client.post(f"/api/schedules/{schedule['id']}/run").status_code == 200
+
+    body = client.get("/api/tasks/batches", params={"schedule_id": schedule["id"]}).json()
+    assert body["total"] == 1
+    batch = body["items"][0]
+    assert batch["total"] == 2
+    assert {task["profile_id"] for task in batch["tasks"]} == {"acc_a", "acc_b"}
+
+    by_profile = {task["profile_id"]: task for task in batch["tasks"]}
+    assert by_profile["acc_a"]["params"]["msg"] == "a"
+    assert by_profile["acc_b"]["params"]["msg"] == "b"
+    for task_id in by_profile:
+        _wait(client, by_profile[task_id]["id"])

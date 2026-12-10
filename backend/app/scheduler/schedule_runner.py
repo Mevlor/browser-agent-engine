@@ -45,54 +45,71 @@ class ScheduleRunner:
             self._thread = None
 
     def tick(self) -> int:
-        """处理一轮到点计划，返回触发条数。
+        """处理一轮到点计划，返回实际提交的任务数。
 
-        同一轮里同一 Workflow 的任务共享一个批次号：任务中心据此把「一次触发的多账号」
-        折成一行，展开才看每个 Profile 的明细。
+        一条计划可绑定多个账号：逐个提交，共享同一个批次号，任务中心据此折成一行。
+        单个账号失败不影响其它账号；全部失败才记为「触发失败」并推进。
         """
         fired = 0
         stamp = time.strftime("%Y%m%d%H%M%S")
         for schedule in self._manager.due():
-            batch_id = f"{schedule['workflow_id']}@{stamp}"
-            try:
-                task = self._submit(
-                    schedule["profile_id"],
-                    schedule["workflow_id"],
-                    schedule["params"],
-                    batch_id=batch_id,
-                    schedule_id=schedule["id"],
-                    schedule_name=schedule.get("name") or "",
-                )
-                self._manager.mark_run(schedule["id"], task_id=getattr(task, "id", None))
-                self._deferred.discard(schedule["id"])
-                self._log.info(f"计划触发 {schedule['id']}（{schedule['name']}）-> 任务 {getattr(task, 'id', None)}")
-            except (SchedulerPaused, SchedulerDegraded, SchedulerNotRunning) as exc:
-                # 调度器临时不可用（暂停/降级/重启窗口）：不推进下次时间，恢复后补跑
-                if schedule["id"] not in self._deferred:
-                    self._deferred.add(schedule["id"])
-                    self._log.warning(f"计划 {schedule['id']} 到点但调度器不可用（{exc}），恢复后补跑")
-                continue
-            except Exception as exc:
-                # 业务性失败（Workflow/Profile 不存在、参数非法）：记录并推进，避免每轮重试
-                self._manager.mark_run(schedule["id"], error=f"{type(exc).__name__}: {exc}")
-                self._log.warning(f"计划触发失败 {schedule['id']}: {exc}")
-            fired += 1
+            fired += self._dispatch(schedule, batch_id=f"{schedule['workflow_id']}@{stamp}", advance=True)
         return fired
 
     def run_now(self, schedule_id: str) -> dict[str, Any]:
         """手动立即运行：提交任务、记录结果，但不改变计划的下次运行时间。"""
         schedule = self._manager.get(schedule_id)
         batch_id = f"{schedule['workflow_id']}@manual-{time.strftime('%Y%m%d%H%M%S')}"
-        task = self._submit(
-            schedule["profile_id"],
-            schedule["workflow_id"],
-            schedule["params"],
-            batch_id=batch_id,
-            schedule_id=schedule["id"],
-            schedule_name=schedule.get("name") or "",
-        )
-        self._manager.mark_run(schedule_id, task_id=getattr(task, "id", None), advance=False)
-        return {"task_id": getattr(task, "id", None), "schedule": self._manager.get(schedule_id)}
+        self._dispatch(schedule, batch_id=batch_id, advance=False)
+        detail = self._manager.get(schedule_id)
+        return {"task_id": detail.get("last_task_id"), "schedule": detail}
+
+    def _dispatch(self, schedule: dict[str, Any], *, batch_id: str, advance: bool) -> int:
+        """把一条计划展开成「每账号一个任务」，返回提交成功的数量。"""
+        shared = schedule.get("params") or {}
+        submitted: list[Any] = []
+        errors: list[str] = []
+        deferred = False
+
+        for target in schedule.get("targets") or []:
+            params = {**shared, **(target.get("params") or {})}
+            try:
+                task = self._submit(
+                    target["profile_id"],
+                    schedule["workflow_id"],
+                    params,
+                    batch_id=batch_id,
+                    schedule_id=schedule["id"],
+                    schedule_name=schedule.get("name") or "",
+                )
+            except (SchedulerPaused, SchedulerDegraded, SchedulerNotRunning) as exc:
+                deferred = True
+                if schedule["id"] not in self._deferred:
+                    self._deferred.add(schedule["id"])
+                    self._log.warning(f"计划 {schedule['id']} 到点但调度器不可用（{exc}），恢复后补跑")
+                break
+            except Exception as exc:  # 业务性失败：该账号失败，其余继续
+                errors.append(f"{target['profile_id']}: {type(exc).__name__}: {exc}")
+                self._log.warning(f"计划 {schedule['id']} 提交 {target['profile_id']} 失败: {exc}")
+            else:
+                submitted.append(task)
+
+        if not submitted and deferred:
+            return 0  # 调度器不可用：不推进，更不记失败
+
+        if submitted:
+            self._deferred.discard(schedule["id"])
+            task_ids = [getattr(task, "id", None) for task in submitted]
+            self._manager.mark_run(schedule["id"], task_id=task_ids[0], advance=advance)
+            self._log.info(
+                f"计划触发 {schedule['id']}（{schedule.get('name')}）-> "
+                f"{len(task_ids)} 个任务" + (f"，失败 {len(errors)} 个" if errors else "")
+            )
+        else:
+            self._manager.mark_run(
+                schedule["id"], error="; ".join(errors) or "没有可提交的目标", advance=advance
+            )
+        return len(submitted)
 
     def _loop(self) -> None:
         while not self._stop.is_set():

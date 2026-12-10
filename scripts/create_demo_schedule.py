@@ -1,4 +1,4 @@
-"""给「完整示例」批量建计划任务：一个 Profile 一条，参数可各自不同。
+"""给「完整示例」建一条计划：一次触发覆盖多个账号，公共参数共用、账号可单独覆盖。
 
 用法（先启动引擎；若配置了访问令牌，用环境变量 BAE_TOKEN 传入）：
 
@@ -10,7 +10,7 @@
     # 只看会提交什么，不真的创建
     python scripts/create_demo_schedule.py --profile acc_a --cron "0 9 * * *" --dry-run
 
-可选：给某个 Profile 单独覆盖参数
+可选：给某个账号单独覆盖参数（其余账号用 --param 的公共值）
 
     --profile-param acc_b.title=店铺B定时
 """
@@ -99,31 +99,36 @@ def main() -> int:
         overrides.setdefault(head, {})[key] = value
 
     token = os.environ.get("BAE_TOKEN", "").strip()
-    created = 0
-    for profile_id in args.profile:
-        params = {**base_params, **_coerce(overrides.get(profile_id, {}))}
-        payload = {
-            "name": f"{args.name}·{profile_id}",
-            "workflow_id": args.workflow,
-            "profile_id": profile_id,
-            "params": params,
-            "mode": "cron",
-            "cron": args.cron,
-            "enabled": not args.disabled,
-        }
-        if args.dry_run:
-            print(f"[dry-run] POST /api/schedules\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n")
-            continue
-        result = _post(args.base_url, "/api/schedules", payload, token)
-        schedule = result.get("schedule") or {}
-        created += 1
-        print(
-            f"[OK] {profile_id}: 计划 {schedule.get('id')} "
-            f"cron={schedule.get('cron')} 下次 {schedule.get('next_run_at')}"
-        )
 
-    if not args.dry_run:
-        print(f"\n共创建 {created} 条计划。到点后任务会在「任务」页出现，日志在「日志」页。")
+    # 一条计划绑定多个账号：公共参数放 params，账号差异放 targets[].params
+    targets: list[dict[str, Any]] = []
+    for profile_id in args.profile:
+        override = _coerce(overrides.get(profile_id, {}))
+        target: dict[str, Any] = {"profile_id": profile_id}
+        if override:
+            target["params"] = override
+        targets.append(target)
+
+    payload = {
+        "name": args.name,
+        "workflow_id": args.workflow,
+        "targets": targets,
+        "params": base_params,
+        "mode": "cron",
+        "cron": args.cron,
+        "enabled": not args.disabled,
+    }
+    if args.dry_run:
+        print(f"[dry-run] POST /api/schedules\n{json.dumps(payload, ensure_ascii=False, indent=2)}\n")
+        return 0
+
+    result = _post(args.base_url, "/api/schedules", payload, token)
+    schedule = result.get("schedule") or {}
+    print(
+        f"[OK] 计划 {schedule.get('id')} 绑定 {len(targets)} 个账号 "
+        f"cron={schedule.get('cron')} 下次 {schedule.get('next_run_at')}"
+    )
+    print("到点后任务会在「任务中心」出现（一行批次，展开看各账号），日志在「日志」页。")
     return 0
 
 

@@ -25,7 +25,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
 import { usePolling } from '../../hooks/usePolling';
-import type { Profile, ScheduleInfo, WorkflowInfo } from '../../types';
+import type { ParamSpec, Profile, ScheduleInfo, WorkflowInfo } from '../../types';
 import { formatTime } from '../../utils/format';
 
 type Mode = 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
@@ -33,7 +33,7 @@ type Mode = 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
 interface FormValues {
   name?: string;
   workflow_id: string;
-  profile_id: string;
+  profile_ids: string[];
   mode: Mode;
   minute_interval: number;
   hour_interval: number;
@@ -134,7 +134,13 @@ export default function Schedules() {
   const [editing, setEditing] = useState<ScheduleInfo | null>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm<FormValues>();
+  const [overrideForm] = Form.useForm();
+  // 账号级参数覆盖：profile_id -> 覆盖项；空对象表示只用公共参数
+  const [overrides, setOverrides] = useState<Record<string, Record<string, unknown>>>({});
+  const [overrideTarget, setOverrideTarget] = useState<string | null>(null);
   const mode = Form.useWatch('mode', form) ?? 'daily';
+  const selectedProfiles = Form.useWatch('profile_ids', form) ?? [];
+  const selectedWorkflow = Form.useWatch('workflow_id', form);
   const weekdays = Form.useWatch('weekdays', form) ?? [];
   const minuteValue = Form.useWatch('minute', form) ?? 0;
   const hourValue = Form.useWatch('hour', form) ?? 0;
@@ -172,7 +178,7 @@ export default function Schedules() {
     form.setFieldsValue({
       name: '',
       workflow_id: undefined as unknown as string,
-      profile_id: undefined as unknown as string,
+      profile_ids: [],
       mode: 'daily',
       minute_interval: 1,
       hour_interval: 1,
@@ -184,6 +190,8 @@ export default function Schedules() {
       params: '{}',
       enabled: true,
     });
+    setOverrides({});
+    setOverrideTarget(null);
     setModalOpen(true);
   };
 
@@ -192,7 +200,7 @@ export default function Schedules() {
     form.setFieldsValue({
       name: record.name,
       workflow_id: record.workflow_id,
-      profile_id: record.profile_id,
+      profile_ids: record.profile_ids,
       minute_interval: 1,
       hour_interval: 1,
       hour: 0,
@@ -203,7 +211,55 @@ export default function Schedules() {
       params: JSON.stringify(record.params, null, 2),
       enabled: record.enabled,
     });
+    setOverrides(
+      Object.fromEntries(
+        record.targets.filter((target) => target.params && Object.keys(target.params).length > 0)
+          .map((target) => [target.profile_id, target.params as Record<string, unknown>]),
+      ),
+    );
+    setOverrideTarget(null);
     setModalOpen(true);
+  };
+
+  const workflowSpecs = (): Record<string, ParamSpec> =>
+    (workflows.find((item) => item.id === selectedWorkflow)?.params ?? {}) as Record<string, ParamSpec>;
+
+  const openOverride = (profileId: string) => {
+    overrideForm.resetFields();
+    overrideForm.setFieldsValue({ ...(overrides[profileId] || {}) });
+    setOverrideTarget(profileId);
+  };
+
+  const saveOverride = () => {
+    if (!overrideTarget) return;
+    const specs = workflowSpecs();
+    const values = overrideForm.getFieldsValue(true) as Record<string, unknown>;
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, spec] of Object.entries(specs)) {
+      const raw = values[key];
+      if (raw === undefined || raw === null || raw === '') continue;
+      if (spec.type === 'integer' || spec.type === 'number') {
+        const num = Number(raw);
+        if (Number.isNaN(num)) {
+          message.error(`参数 ${key} 需要数字`);
+          return;
+        }
+        cleaned[key] = num;
+      } else if (spec.type === 'boolean') {
+        cleaned[key] = Boolean(raw);
+      } else if ((spec.type === 'object' || spec.type === 'array') && typeof raw === 'string') {
+        try {
+          cleaned[key] = JSON.parse(raw);
+        } catch {
+          message.error(`参数 ${key} 需要合法 JSON`);
+          return;
+        }
+      } else {
+        cleaned[key] = raw;
+      }
+    }
+    setOverrides((prev) => ({ ...prev, [overrideTarget]: cleaned }));
+    setOverrideTarget(null);
   };
 
   const save = async () => {
@@ -220,10 +276,16 @@ export default function Schedules() {
       message.error('任务参数必须是合法 JSON');
       return;
     }
+    const targets = values.profile_ids.map((profileId) => {
+      const override = overrides[profileId];
+      return override && Object.keys(override).length > 0
+        ? { profile_id: profileId, params: override }
+        : { profile_id: profileId };
+    });
     const payload = {
       name: values.name?.trim() || undefined,
       workflow_id: values.workflow_id,
-      profile_id: values.profile_id,
+      targets,
       params,
       mode: values.mode,
       cron: buildCron(values),
@@ -299,14 +361,17 @@ export default function Schedules() {
       ),
     },
     {
-      title: 'Workflow / Profile',
-      width: 200,
+      title: 'Workflow / 账号',
+      width: 240,
       render: (_, record) => (
-        <Space direction="vertical" size={0}>
+        <Space direction="vertical" size={2}>
           <Typography.Text>{workflowName(record.workflow_id) || record.workflow_id}</Typography.Text>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {profileName(record.profile_id) || record.profile_id}
-          </Typography.Text>
+          <Space size={2} wrap>
+            {record.profile_ids.slice(0, 3).map((id) => (
+              <Tag key={id}>{profileName(id) || id}</Tag>
+            ))}
+            {record.profile_ids.length > 3 && <Tag>+{record.profile_ids.length - 3}</Tag>}
+          </Space>
         </Space>
       ),
     },
@@ -460,16 +525,46 @@ export default function Schedules() {
               }))}
             />
           </Form.Item>
-          <Form.Item name="profile_id" label="Profile" rules={[{ required: true, message: '请选择 Profile' }]}>
+          <Form.Item
+            name="profile_ids"
+            label="用哪些浏览器（账号）"
+            rules={[{ required: true, message: '至少选择一个账号' }]}
+            extra="到点每个账号各提交一个任务，共用同一批次；同一账号同时只跑一个任务"
+          >
             <Select
+              mode="multiple"
               showSearch
               optionFilterProp="label"
+              placeholder="选择账号，可多选"
               options={profiles.map((item) => ({
                 value: item.id,
-                label: `${item.name || item.id}（${item.id}）`,
+                label: `${item.name || item.id}（${item.id}）${item.enabled ? '' : ' · 已停用'}`,
+                disabled: !item.enabled,
               }))}
             />
           </Form.Item>
+
+          {selectedProfiles.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              {selectedProfiles.map((profileId) => {
+                const overrideCount = Object.keys(overrides[profileId] || {}).length;
+                return (
+                  <div
+                    key={profileId}
+                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' }}
+                  >
+                    <Tag>{profileId}</Tag>
+                    <span style={{ flex: 1, color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                      {overrideCount > 0 ? `已覆盖 ${overrideCount} 项参数` : '使用公共参数'}
+                    </span>
+                    <Button size="small" type="link" onClick={() => openOverride(profileId)}>
+                      参数
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <Form.Item name="mode" label="频率">
             <Radio.Group optionType="button" options={MODE_OPTIONS} />
@@ -561,6 +656,37 @@ export default function Schedules() {
           <Form.Item name="enabled" label="启用" valuePropName="checked">
             <Switch />
           </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={overrideTarget ? `${overrideTarget} 的参数覆盖` : '参数覆盖'}
+        open={overrideTarget !== null}
+        onCancel={() => setOverrideTarget(null)}
+        onOk={saveOverride}
+        okText="保存"
+        width={480}
+        destroyOnClose
+      >
+        <Alert
+          type="info"
+          showIcon
+          message="留空的项使用公共参数；只有这个账号需要不同值时才填"
+          style={{ marginBottom: 12 }}
+        />
+        <Form form={overrideForm} layout="vertical" preserve={false}>
+          {Object.entries(workflowSpecs()).map(([key, spec]) => (
+            <Form.Item key={key} name={key} label={`${key}（${spec.type}）`} style={{ marginBottom: 12 }}>
+              {spec.type === 'boolean' ? (
+                <Switch />
+              ) : (
+                <Input placeholder={spec.description || '留空 = 用公共参数'} />
+              )}
+            </Form.Item>
+          ))}
+          {Object.keys(workflowSpecs()).length === 0 && (
+            <Typography.Text type="secondary">这个 Workflow 没有可覆盖的参数</Typography.Text>
+          )}
         </Form>
       </Modal>
     </Space>

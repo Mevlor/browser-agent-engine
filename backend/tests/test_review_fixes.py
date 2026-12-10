@@ -117,7 +117,7 @@ def test_schedule_runner_defers_when_scheduler_paused(pm) -> None:
     """调度器暂停时到点的计划不能被当成失败跳过：next_run 必须保持不动。"""
     manager = ScheduleManager(pm.db)
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "schedule_type": "interval", "interval_minutes": 60}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "schedule_type": "interval", "interval_minutes": 60}
     )
     # 把 next_run 拨到过去，模拟到点
     from app.database.models import ScheduleRecord
@@ -143,7 +143,7 @@ def test_schedule_update_legacy_fields_on_cron_mode(pm) -> None:
     """cron 模式的计划改「间隔」字段不能报 ScheduleInvalid。"""
     manager = ScheduleManager(pm.db)
     schedule = manager.create(
-        {"workflow_id": "demo/a", "profile_id": "p1", "mode": "weekly", "cron": "30 9 * * 1,3"}
+        {"workflow_id": "demo/a", "targets": [{"profile_id": "p1"}], "mode": "weekly", "cron": "30 9 * * 1,3"}
     )
     updated = manager.update(schedule["id"], {"interval_minutes": 15})
     assert updated["cron"] == "*/15 * * * *"

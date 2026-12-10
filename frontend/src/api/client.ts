@@ -9,6 +9,7 @@ import type {
   Metrics,
   Profile,
   ScheduleInfo,
+  ScheduleTarget,
   SystemStatus,
   Task,
   TaskBatch,
@@ -226,7 +227,7 @@ export const api = {
   createSchedule: async (payload: {
     name?: string;
     workflow_id: string;
-    profile_id: string;
+    targets: ScheduleTarget[];
     params: Record<string, unknown>;
     mode?: string;
     cron?: string;
@@ -237,7 +238,7 @@ export const api = {
     payload: Partial<{
       name: string;
       workflow_id: string;
-      profile_id: string;
+      targets: ScheduleTarget[];
       params: Record<string, unknown>;
       mode: string;
       cron: string;

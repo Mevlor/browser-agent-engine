@@ -44,12 +44,25 @@ def _parse_hhmm(text: str) -> tuple[int, int]:
     return hour, minute
 
 
+def _parse_targets(raw: str) -> list[dict[str, Any]]:
+    """targets 是 JSON 数组：[{"profile_id": ..., "params": {...可选}}]。"""
+    try:
+        data = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict) and item.get("profile_id")]
+
+
 def _to_dict(record: ScheduleRecord) -> dict[str, Any]:
+    targets = _parse_targets(record.targets)
     return {
         "id": record.id,
         "name": record.name,
         "workflow_id": record.workflow_id,
-        "profile_id": record.profile_id,
+        "targets": targets,
+        "profile_ids": [target["profile_id"] for target in targets],
         "params": json.loads(record.params or "{}"),
         "mode": record.mode,
         "cron": record.cron,
@@ -147,11 +160,37 @@ class ScheduleManager:
             record.schedule_type = "cron"
 
     @staticmethod
-    def _validate(payload: dict[str, Any]) -> None:
+    def _normalize_targets(payload: dict[str, Any]) -> list[dict[str, Any]]:
+        """校验并归一化执行目标：非空、去重、每个目标可带 params 覆盖。"""
+        raw = payload.get("targets")
+        if not isinstance(raw, list) or not raw:
+            raise ScheduleInvalid("targets 不能为空：至少选择一个执行账号")
+
+        targets: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ScheduleInvalid("targets 的每一项必须是对象")
+            profile_id = str(item.get("profile_id") or "").strip()
+            if not profile_id:
+                raise ScheduleInvalid("targets 里的 profile_id 不能为空")
+            if profile_id in seen:
+                raise ScheduleInvalid(f"账号重复: {profile_id}")
+            seen.add(profile_id)
+            override = item.get("params") or {}
+            if not isinstance(override, dict):
+                raise ScheduleInvalid(f"{profile_id} 的 params 覆盖必须是对象")
+            target: dict[str, Any] = {"profile_id": profile_id}
+            if override:
+                target["params"] = override
+            targets.append(target)
+        return targets
+
+    @classmethod
+    def _validate(cls, payload: dict[str, Any]) -> None:
         if not str(payload.get("workflow_id") or "").strip():
             raise ScheduleInvalid("workflow_id 不能为空")
-        if not str(payload.get("profile_id") or "").strip():
-            raise ScheduleInvalid("profile_id 不能为空")
+        cls._normalize_targets(payload)
         params = payload.get("params")
         if params is not None and not isinstance(params, dict):
             raise ScheduleInvalid("params 必须是对象")
@@ -160,11 +199,13 @@ class ScheduleManager:
     def create(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate(payload)
         mode, cron = self._resolve_frequency(payload)
+        targets = self._normalize_targets(payload)
+        default_name = f"{payload['workflow_id']} · {len(targets)} 个账号"
         record = ScheduleRecord(
             id=f"sch_{uuid.uuid4().hex[:10]}",
-            name=str(payload.get("name") or "").strip() or f"{payload['profile_id']} · {payload['workflow_id']}",
+            name=str(payload.get("name") or "").strip() or default_name,
             workflow_id=str(payload["workflow_id"]).strip(),
-            profile_id=str(payload["profile_id"]).strip(),
+            targets=json.dumps(targets, ensure_ascii=False),
             params=json.dumps(payload.get("params") or {}, ensure_ascii=False),
             mode=mode,
             cron=cron,
@@ -209,9 +250,11 @@ class ScheduleManager:
                 raise ScheduleInvalid(f"mode 必须是 {'/'.join(MODES)}")
 
             was_enabled = record.enabled
-            for key in ("name", "workflow_id", "profile_id"):
+            for key in ("name", "workflow_id"):
                 if patch.get(key) is not None:
                     setattr(record, key, patch[key])
+            if patch.get("targets") is not None:
+                record.targets = json.dumps(self._normalize_targets(patch), ensure_ascii=False)
             if patch.get("params") is not None:
                 record.params = json.dumps(patch["params"], ensure_ascii=False)
             if patch.get("enabled") is not None:

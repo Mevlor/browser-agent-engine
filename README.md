@@ -635,6 +635,7 @@ python scripts/check_mcp.py --submit --profile account_a
 | Dashboard | 概览统计、CPU/内存、产物清理状态、近 7 天运行指标（按 Workflow 的成功率 / P50 / P95 / 失败 Top）、最近任务 |
 | Profile 管理 | 列表、运行状态、PID、当前任务、调试地址、启动/关闭、新建 Profile |
 | Workflow 管理 | 列表、参数数量、有效性、启停开关、详情抽屉（参数定义 / README / 校验结果）、ZIP 导入 |
+| 计划任务 | 一条计划绑定多个账号（公共参数 + 账号级覆盖），到点各提交一个任务、共享批次；支持立即运行与任务记录 |
 | Task 任务中心 | 双视图：按批次分组（一次计划触发 = 一行，展开看各账号）或平铺；支持筛选、提交、取消、重试、详情抽屉 |
 | 日志与结果 | 选择任务查看执行日志、下载文件、执行截图 |
 | 系统设置 | 并发上限、默认超时、重试次数、保活/无头、下载与截图目录、日志保留天数、访问令牌（保存/测试/清除） |
@@ -675,7 +676,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 282 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组等） |
+| 单元测试 | 284 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组、一条计划多账号扇出等） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 43 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

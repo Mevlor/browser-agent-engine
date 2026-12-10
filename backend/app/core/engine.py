@@ -56,6 +56,7 @@ from ..utils.errors import (
     BrowserAgentError,
     EngineAlreadyRunning,
     InspectError,
+    ProfileDisabled,
     ScheduleInvalid,
     TaskStateError,
     WorkflowConflict,
@@ -760,20 +761,42 @@ class BrowserAgentEngine:
         return self.schedule_manager.list()
 
     def create_schedule(self, payload: dict[str, Any]) -> dict[str, Any]:
-        # 提前校验目标存在，避免计划建好后才在触发时报错
-        self.registry.get_workflow(str(payload.get("workflow_id") or ""))
-        self.pm.get_profile(str(payload.get("profile_id") or ""))
+        self._check_schedule_targets(
+            str(payload.get("workflow_id") or ""), payload.get("targets"), payload.get("params")
+        )
         return self.schedule_manager.create(payload)
 
     def update_schedule(self, schedule_id: str, patch: dict[str, Any]) -> dict[str, Any]:
-        for key, label in (("workflow_id", "Workflow"), ("profile_id", "Profile")):
-            if patch.get(key) is not None and not str(patch[key]).strip():
-                raise ScheduleInvalid(f"{label} 不能为空")
+        if patch.get("workflow_id") is not None and not str(patch["workflow_id"]).strip():
+            raise ScheduleInvalid("Workflow 不能为空")
+        current = self.schedule_manager.get(schedule_id)
+        workflow_id = str(patch.get("workflow_id") or current["workflow_id"])
         if patch.get("workflow_id"):
-            self.registry.get_workflow(str(patch["workflow_id"]))
-        if patch.get("profile_id"):
-            self.pm.get_profile(str(patch["profile_id"]))
+            self.registry.get_workflow(workflow_id)
+        # 只改参数/账号时也要按「合并后的目标」重新校验，避免计划建好后才在触发时出错
+        self._check_schedule_targets(
+            workflow_id,
+            patch.get("targets", current.get("targets")),
+            patch.get("params", current.get("params")),
+        )
         return self.schedule_manager.update(schedule_id, patch)
+
+    def _check_schedule_targets(
+        self, workflow_id: str, targets: Any, params: dict[str, Any] | None
+    ) -> None:
+        """计划落库前逐个账号做存在性与参数校验，错误指向具体账号。"""
+        info = self.registry.get_workflow(workflow_id)
+        shared = params or {}
+        for target in targets or []:
+            profile_id = str(target.get("profile_id") or "")
+            profile = self.pm.get_profile(profile_id)
+            if not profile.enabled:
+                raise ProfileDisabled(profile_id)
+            merged = {**shared, **(target.get("params") or {})}
+            try:
+                self.registry.validate_params(info.id, merged, info.version)
+            except Exception as exc:
+                raise ScheduleInvalid(f"账号 {profile_id} 的参数不合法: {exc}") from exc
 
     def delete_schedule(self, schedule_id: str) -> bool:
         return self.schedule_manager.delete(schedule_id)

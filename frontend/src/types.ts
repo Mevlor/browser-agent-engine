@@ -243,11 +243,18 @@ export interface LibModuleMeta {
   updated_at: string | null;
 }
 
+export interface ScheduleTarget {
+  profile_id: string;
+  /** 该账号的参数覆盖；不填则只用公共参数 */
+  params?: Record<string, unknown>;
+}
+
 export interface ScheduleInfo {
   id: string;
   name: string;
   workflow_id: string;
-  profile_id: string;
+  targets: ScheduleTarget[];
+  profile_ids: string[];
   params: Record<string, unknown>;
   mode: 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
   cron: string;

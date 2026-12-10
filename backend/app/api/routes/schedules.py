@@ -14,11 +14,16 @@ from ..dependencies import get_engine
 router = APIRouter(prefix="/api/schedules", tags=["schedule"])
 
 
+class ScheduleTarget(BaseModel):
+    profile_id: str = Field(..., description="执行账号（Profile）")
+    params: dict[str, Any] = Field(default_factory=dict, description="该账号的参数覆盖，留空用公共参数")
+
+
 class ScheduleCreateRequest(BaseModel):
     name: str | None = None
     workflow_id: str = Field(..., description="Workflow ID")
-    profile_id: str = Field(..., description="Profile ID")
-    params: dict[str, Any] = Field(default_factory=dict)
+    targets: list[ScheduleTarget] = Field(..., min_length=1, description="执行账号列表")
+    params: dict[str, Any] = Field(default_factory=dict, description="所有账号共用的参数")
     #: 编辑器模式：minutely/hourly/daily/weekly/monthly/cron（只影响回显）
     mode: str | None = None
     #: cron 表达式（5 字段：分 时 日 月 周），优先于旧的 interval/daily 字段
@@ -32,7 +37,7 @@ class ScheduleCreateRequest(BaseModel):
 class ScheduleUpdateRequest(BaseModel):
     name: str | None = None
     workflow_id: str | None = None
-    profile_id: str | None = None
+    targets: list[ScheduleTarget] | None = None
     params: dict[str, Any] | None = None
     mode: str | None = None
     cron: str | None = None

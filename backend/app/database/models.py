@@ -108,7 +108,8 @@ class ScheduleRecord(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     workflow_id: Mapped[str] = mapped_column(String(128), nullable=False)
-    profile_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: 执行目标：JSON 数组 [{"profile_id": "acc_a", "params": {...可选覆盖}}]
+    targets: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     params: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     #: interval（每 N 分钟）或 daily（每天 HH:MM）——历史字段，展示与兼容用
     schedule_type: Mapped[str] = mapped_column(String(16), default="interval", nullable=False)
