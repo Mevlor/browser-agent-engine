@@ -279,7 +279,7 @@ export default function Tasks() {
     try {
       const updated = action === 'cancel' ? await api.cancelTask(task.id) : await api.retryTask(task.id);
       message.success(`${action === 'cancel' ? '已请求取消' : '已重新入队'}：${updated.status}`);
-      await load();
+      await activeLoad();
     } catch (exc) {
       message.error(extractError(exc));
     }
@@ -381,18 +381,22 @@ export default function Tasks() {
     },
     {
       title: '操作',
-      width: 100,
+      width: 150,
       render: (_, record) => (
         <Space size={0}>
           <Button type="link" size="small" onClick={() => openDrawer(record.id)}>
             详情
           </Button>
-          {!isTerminal(record.status) && (
+          {!isTerminal(record.status) ? (
             <Popconfirm title="取消该任务？" onConfirm={() => act('cancel', record)}>
               <Button type="link" size="small" danger>
                 取消
               </Button>
             </Popconfirm>
+          ) : (
+            <Button type="link" size="small" onClick={() => act('retry', record)}>
+              重试
+            </Button>
           )}
         </Space>
       ),
