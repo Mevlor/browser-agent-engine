@@ -949,6 +949,24 @@ class BrowserAgentEngine:
     def retry_task(self, task_id: str) -> TaskInfo:
         return self._annotate_task(self.scheduler.retry(task_id))
 
+    def retry_batch(self, batch_id: str) -> dict[str, Any]:
+        """一键重试：把该批次里失败/超时/取消的任务全部重新入队。
+
+        单个任务重试失败（例如 Workflow 已被停用）不影响其它任务，逐个返回原因。
+        """
+        targets = self.tm.list_batch_retryable(batch_id)
+        if not targets:
+            raise ValueError("这个批次里没有可重试的任务（只有失败/超时/取消可以重试）")
+        retried: list[str] = []
+        failed: list[dict[str, str]] = []
+        for task in targets:
+            try:
+                self.scheduler.retry(task.id)
+                retried.append(task.id)
+            except Exception as exc:
+                failed.append({"task_id": task.id, "reason": str(exc)})
+        return {"batch_id": batch_id, "retried": retried, "failed": failed}
+
     def get_task_logs(self, task_id: str, limit: int = 500) -> list[dict[str, Any]]:
         self.tm.get_task(task_id)  # 不存在时抛 TaskNotFound
         return [entry.model_dump(mode="json") for entry in self.tm.get_logs(task_id, limit=limit)]

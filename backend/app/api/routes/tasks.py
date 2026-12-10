@@ -90,6 +90,13 @@ def list_task_batches(
     }
 
 
+@router.post("/batches/{batch_id:path}/retry")
+def retry_batch(batch_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
+    """一键重试该批次里的失败/超时/取消任务。"""
+    result = engine.retry_batch(batch_id)
+    return {"success": True, **result}
+
+
 @router.get("/{task_id}")
 def get_task(task_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
     return {"success": True, "task": engine.get_task(task_id).model_dump(mode="json")}

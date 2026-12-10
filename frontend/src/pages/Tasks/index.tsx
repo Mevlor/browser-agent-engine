@@ -285,6 +285,17 @@ export default function Tasks() {
     }
   };
 
+  const retryBatch = async (batchId: string) => {
+    try {
+      const result = await api.retryBatch(batchId);
+      const skipped = result.failed.length ? `，${result.failed.length} 个未能重试` : '';
+      message.success(`已重新入队 ${result.retried.length} 个任务${skipped}`);
+      await loadBatches();
+    } catch (exc) {
+      message.error(extractError(exc));
+    }
+  };
+
   const columns: ColumnsType<Task> = [
     {
       title: '任务 ID',
@@ -461,6 +472,32 @@ export default function Tasks() {
       dataIndex: 'last_at',
       width: 150,
       render: (value: string | null) => formatTime(value),
+    },
+    {
+      title: '操作',
+      width: 150,
+      render: (_, record) => {
+        if (record.batch_id === MANUAL_BATCH) return <span>—</span>;
+        const retryable =
+          (record.counts.FAILED ?? 0) + (record.counts.TIMEOUT ?? 0) + (record.counts.CANCELLED ?? 0);
+        if (retryable === 0) {
+          return (
+            <Button size="small" type="link" disabled>
+              无失败项
+            </Button>
+          );
+        }
+        return (
+          <Popconfirm
+            title={`重试该批次里 ${retryable} 个失败/超时/取消的任务？`}
+            onConfirm={() => retryBatch(record.batch_id)}
+          >
+            <Button size="small" type="link">
+              重试失败项（{retryable}）
+            </Button>
+          </Popconfirm>
+        );
+      },
     },
   ];
 

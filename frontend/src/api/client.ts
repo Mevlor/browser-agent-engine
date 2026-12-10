@@ -158,6 +158,12 @@ export const api = {
     return { items: data.items, ungrouped: data.ungrouped, total: data.total };
   },
   // 下载走带令牌的请求再落成 Blob：window.open 无法携带 X-Auth-Token，启用令牌后会 401
+  retryBatch: async (
+    batchId: string,
+  ): Promise<{ retried: string[]; failed: { task_id: string; reason: string }[] }> => {
+    const data = (await http.post(`/tasks/batches/${encodeURIComponent(batchId)}/retry`)).data;
+    return { retried: data.retried, failed: data.failed };
+  },
   downloadWorkflowExport: async (id: string, version?: string): Promise<void> => {
     const response = await http.get('/workflows/export', {
       params: version ? { workflow_id: id, version } : { workflow_id: id },

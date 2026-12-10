@@ -15,7 +15,7 @@ from app.core.engine import BrowserAgentEngine
 from app.main import create_app
 from app.managers.schedule_manager import ScheduleManager
 from helpers import make_profile
-from test_api import ECHO_CODE
+from test_api import ECHO_CODE, FAIL_CODE
 from test_workflows import make_workflow
 
 
@@ -32,6 +32,13 @@ def ctx(tmp_settings, fake_factory):
         workflow_id="demo/echo",
         code=ECHO_CODE,
         params={"msg": {"type": "string", "required": True}},
+    )
+    make_workflow(
+        tmp_settings.workflows_dir,
+        "demo/fail",
+        workflow_id="demo/fail",
+        code=FAIL_CODE,
+        params={},
     )
     engine = BrowserAgentEngine(tmp_settings, browser_factory=fake_factory, auto_retry=False)
     application = create_app(tmp_settings, engine=engine, enable_mcp=False)
@@ -171,3 +178,36 @@ def test_schedule_fanout_creates_one_batch(ctx) -> None:
     assert by_profile["acc_b"]["params"]["msg"] == "b"
     for task_id in by_profile:
         _wait(client, by_profile[task_id]["id"])
+
+
+def test_retry_batch_requeues_failed_tasks(ctx) -> None:
+    """一键重试：批次里失败的任务全部重新入队并真的再跑一遍。"""
+    client, engine = ctx
+    make_profile(engine.pm, "acc_a", 29631)
+    engine.registry.scan_workflows()
+
+    batch = "demo/fail@batch_retry"
+    ids = [
+        engine.submit_task("acc_a", "demo/fail", {}, batch_id=batch).id
+        for _ in range(2)
+    ]
+    for task_id in ids:
+        assert _wait(client, task_id)["status"] == "FAILED"
+
+    # 前端用 encodeURIComponent 编码批次号（含 / 会变成 %2F），这里按同样形式请求
+    from urllib.parse import quote
+
+    response = client.post(f"/api/tasks/batches/{quote(batch, safe='')}/retry")
+    assert response.status_code == 200, response.text
+    assert sorted(response.json()["retried"]) == sorted(ids)
+
+    # 重试后确实又跑了一遍（workflow 本身报错，所以仍是 FAILED）
+    for task_id in ids:
+        assert _wait(client, task_id)["status"] == "FAILED"
+
+
+def test_retry_batch_without_retryable_tasks_returns_400(ctx) -> None:
+    client, engine = ctx
+    make_profile(engine.pm, "acc_a", 29632)
+    engine.registry.scan_workflows()
+    assert client.post("/api/tasks/batches/demo/echo@none/retry").status_code == 400

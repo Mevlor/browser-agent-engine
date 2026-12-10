@@ -503,6 +503,7 @@ python scripts/server.py --port 8010     # 换端口
 | Task | `POST /api/tasks` | 提交任务，返回 `task_id` 与初始状态；`timeout` 缺省用 Workflow/系统默认，`max_runtime` 为绝对运行上限（心跳不能突破），两者填 `0` 都表示不限制 |
 | | `GET /api/tasks?profile=&workflow=&status=&limit=&offset=` | 列表（`total` 为真实总数，支持翻页） |
 | | `GET /api/tasks/batches?profile=&workflow=&status=&schedule_id=&limit=` | 按批次分组：一次计划触发 = 一行（含各状态计数与子任务），手动提交归 `ungrouped` |
+| | `POST /api/tasks/batches/{batch}/retry` | 一键重试该批次里失败/超时/取消的任务（逐个返回，单个失败不影响其它） |
 | | `GET /api/tasks/{id}` | 详情 |
 | | `POST /api/tasks/{id}/cancel` \| `/retry` | 取消 / 重试 |
 | Result | `GET /api/tasks/{id}/result` | 结果 + 截图/文件清单 |
@@ -676,7 +677,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 284 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组、一条计划多账号扇出等） |
+| 单元测试 | 286 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组、一条计划多账号扇出等） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 43 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

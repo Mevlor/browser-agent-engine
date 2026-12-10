@@ -187,6 +187,17 @@ class TaskManager:
 
         return {"items": items, "ungrouped": ungrouped, "total": len(items)}
 
+    def list_batch_retryable(self, batch_id: str) -> list[TaskInfo]:
+        """取某批次里处于可重试终态的任务（失败/超时/取消）。"""
+        statuses = [status.value for status in RETRYABLE_STATUSES]
+        statement = (
+            select(TaskRecord)
+            .where(TaskRecord.batch_id == batch_id, TaskRecord.status.in_(statuses))
+            .order_by(TaskRecord.created_at)
+        )
+        with self.db.session() as session:
+            return [self._to_info(record) for record in session.scalars(statement)]
+
     def count_tasks(
         self,
         *,
