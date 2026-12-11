@@ -49,7 +49,7 @@ export default function LibModules() {
     try {
       const module = await api.getLibModule(record.name);
       setIsNew(false);
-      setEditingRefs(record.used_by ?? []);
+      setEditingRefs(record.used_by_labels ?? record.used_by ?? []);
       setName(module.name);
       setSource(module.source);
       setEditorOpen(true);
@@ -98,7 +98,15 @@ export default function LibModules() {
       width: 110,
       render: (count: number, record) =>
         count > 0 ? (
-          <Tooltip title={record.used_by.join('、')}>
+          <Tooltip
+            title={
+              <div>
+                {(record.used_by_labels ?? record.used_by).map((label) => (
+                  <div key={label}>{label}</div>
+                ))}
+              </div>
+            }
+          >
             <Tag color="blue">{count} 个流程</Tag>
           </Tooltip>
         ) : (
@@ -182,7 +190,7 @@ export default function LibModules() {
         onOk={save}
         okText="保存"
         confirmLoading={saving}
-        width={760}
+        width={960}
         destroyOnHidden
       >
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
@@ -190,8 +198,8 @@ export default function LibModules() {
             <Alert
               type="warning"
               showIcon
-              message={`该模块正被 ${editingRefs.length} 个流程引用：${editingRefs.join('、')}`}
-              description="保存后它们会立即热重载。公共库不在快照范围内，改坏了不能一键回滚。"
+              message={`该模块正被 ${editingRefs.length} 个流程引用`}
+              description={`${editingRefs.join('、')}；保存后它们会立即热重载，公共库不在快照范围内，改坏了不能一键回滚。`}
             />
           )}
           {isNew && (
@@ -205,8 +213,13 @@ export default function LibModules() {
           <Input.TextArea
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            rows={18}
-            style={{ fontFamily: 'Consolas, monospace', fontSize: 12 }}
+            rows={30}
+            style={{
+              fontFamily: 'Consolas, monospace',
+              fontSize: 13,
+              lineHeight: 1.65,
+              minHeight: 520,
+            }}
           />
         </Space>
       </Modal>

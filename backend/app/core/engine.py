@@ -718,7 +718,7 @@ class BrowserAgentEngine:
         items: list[dict[str, Any]] = []
         if not root.is_dir():
             return items
-        usage = self._lib_usage_map()
+        usage, names = self._lib_usage_map()
         for path in sorted(root.rglob("*.py")):
             stat = path.stat()
             relative = path.relative_to(root).as_posix()
@@ -728,6 +728,10 @@ class BrowserAgentEngine:
                 for workflow_id, imported in usage.items()
                 if any(name == module_id or name.startswith(module_id + ".") for name in imported)
             )
+            used_by_labels = [
+                f"{names[workflow_id]}（{workflow_id}）" if names.get(workflow_id) else workflow_id
+                for workflow_id in used_by
+            ]
             items.append(
                 {
                     "name": relative,
@@ -735,16 +739,18 @@ class BrowserAgentEngine:
                     "updated_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
                     "ref_count": len(used_by),
                     "used_by": used_by,
+                    "used_by_labels": used_by_labels,
                 }
             )
         return items
 
-    def _lib_usage_map(self) -> dict[str, set[str]]:
-        """workflow_id -> 它引用到的 _lib 模块名集合。"""
+    def _lib_usage_map(self) -> tuple[dict[str, set[str]], dict[str, str]]:
+        """返回 (workflow_id -> 引用到的 _lib 模块集合, workflow_id -> 名称)。"""
         pattern = re.compile(
             r"^\s*(?:from\s+_lib\.([\w.]+)\s+import|import\s+_lib\.([\w.]+))", re.MULTILINE
         )
         usage: dict[str, set[str]] = {}
+        names: dict[str, str] = {}
         for info in self.registry.list_workflows():
             entry = Path(info.path)
             directory = entry.parent if entry.suffix else entry
@@ -762,9 +768,10 @@ class BrowserAgentEngine:
                     continue
                 for match in pattern.finditer(text):
                     imported.add(match.group(1) or match.group(2))
+            names[info.id] = (info.name or "").strip()
             if imported:
                 usage[info.id] = imported
-        return usage
+        return usage, names
 
     def get_lib_module(self, name: str) -> dict[str, Any]:
         """读取公共库模块源码。"""

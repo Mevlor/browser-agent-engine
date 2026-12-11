@@ -247,6 +247,8 @@ export interface LibModuleMeta {
   /** 引用该模块的 Workflow 数量与清单（静态扫描 import 得出） */
   ref_count: number;
   used_by: string[];
+  /** 引用方展示名（名称（ID）），用于 tooltip 更直观 */
+  used_by_labels?: string[];
 }
 
 export interface ScheduleTarget {

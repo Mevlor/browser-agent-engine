@@ -29,5 +29,9 @@ def test_lib_module_reports_workflow_references(tmp_settings, fake_factory) -> N
 
     assert items["helpers.py"]["ref_count"] == 1
     assert items["helpers.py"]["used_by"] == ["demo/uses_lib"]
+    # tooltip 用「名称（ID）」，名称取自 manifest 的 name 字段
+    assert items["helpers.py"]["used_by_labels"][0].endswith("（demo/uses_lib）")
+    # tooltip 用「名称（ID）」，名称取自 manifest 的 name 字段
+    assert items["helpers.py"]["used_by_labels"][0].endswith("（demo/uses_lib）")
     assert items["unused.py"]["ref_count"] == 0
     assert items["unused.py"]["used_by"] == []
