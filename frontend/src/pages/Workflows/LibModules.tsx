@@ -1,4 +1,4 @@
-import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -99,16 +99,34 @@ export default function LibModules() {
       render: (count: number, record) =>
         count > 0 ? (
           <Tooltip
+            overlayInnerStyle={{ maxWidth: 460 }}
             title={
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {(record.references ?? []).length > 0
                   ? record.references!.map((ref) => (
-                      <div key={ref.id}>
-                        <span>{ref.name || ref.id}</span>
+                      <div
+                        key={ref.id}
+                        style={{ display: 'flex', alignItems: 'baseline', gap: 8, whiteSpace: 'nowrap' }}
+                      >
+                        <span
+                          title={ref.name || ref.id}
+                          style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                        >
+                          {ref.name || ref.id}
+                        </span>
                         {ref.name && ref.name !== ref.id && (
-                          <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 6 }}>
+                          <span
+                            title={ref.id}
+                            style={{
+                              maxWidth: 220,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              fontSize: 11,
+                              color: 'rgba(255, 255, 255, 0.55)',
+                            }}
+                          >
                             {ref.id}
-                          </Typography.Text>
+                          </span>
                         )}
                       </div>
                     ))
