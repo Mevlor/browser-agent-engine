@@ -245,7 +245,6 @@ def judge(data: dict) -> list[tuple[str, str, str]]:
     perm = data.get("notification_permission") or ""
     verdict_perm = "通过" if perm == "default" else f"**可疑：{perm}**"
 
-    ua = data.get("ua") or ""
     verdict_ua = "**可疑：UA 含 HeadlessChrome**" if data.get("ua_headless") else "通过"
 
     cdc = data.get("cdc_keys") or ""
