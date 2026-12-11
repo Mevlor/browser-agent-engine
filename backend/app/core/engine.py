@@ -912,8 +912,13 @@ class BrowserAgentEngine:
         schedule_id: str | None = None,
         keyword: str | None = None,
         limit: int = 20,
+        offset: int = 0,
     ) -> dict[str, Any]:
-        """任务中心分组视图：一次触发一行，手动提交归入 ungrouped。"""
+        """任务中心分组视图：一次触发一行，手动提交归入 ungrouped。
+
+        命名映射只取一次：20 个批次各跑一次 _name_maps 会扫描 registry + Profile 表，
+        是之前列表卡顿的主因。
+        """
         result = self.tm.list_batches(
             profile_id=profile_id,
             workflow_id=workflow_id,
@@ -921,13 +926,21 @@ class BrowserAgentEngine:
             schedule_id=schedule_id,
             keyword=keyword,
             limit=limit,
+            offset=offset,
         )
+        workflows, profiles = self._name_maps()
+
+        def annotate(tasks: list[TaskInfo]) -> None:
+            for task in tasks:
+                task.workflow_name = workflows.get(task.workflow_id, "") or task.workflow_name
+                task.profile_name = profiles.get(task.profile_id, "") or task.profile_name
+
         for item in result["items"]:
-            self._annotate_tasks(item["tasks"])
+            annotate(item["tasks"])
             head = item["tasks"][0] if item["tasks"] else None
             if head is not None:
                 item["workflow_name"] = head.workflow_name
-        result["ungrouped"] = self._annotate_tasks(result["ungrouped"])
+        annotate(result["ungrouped"])
         return result
 
     def get_task(self, task_id: str) -> TaskInfo:

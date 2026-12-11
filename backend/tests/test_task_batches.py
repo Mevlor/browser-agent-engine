@@ -211,3 +211,25 @@ def test_retry_batch_without_retryable_tasks_returns_400(ctx) -> None:
     make_profile(engine.pm, "acc_a", 29632)
     engine.registry.scan_workflows()
     assert client.post("/api/tasks/batches/demo/echo@none/retry").status_code == 400
+
+
+def test_batches_support_pagination(ctx) -> None:
+    """批次列表分页：total 是去重后的批次总数，limit/offset 生效。"""
+    client, engine = ctx
+    make_profile(engine.pm, "acc_a", 29641)
+    engine.registry.scan_workflows()
+
+    ids = []
+    for index in range(3):
+        batch = f"demo/echo@batch_page_{index}"
+        ids.append(engine.submit_task("acc_a", "demo/echo", {"msg": "x"}, batch_id=batch).id)
+    for task_id in ids:
+        _wait(client, task_id)
+
+    first = client.get("/api/tasks/batches", params={"limit": 2, "offset": 0}).json()
+    assert first["total"] == 3
+    assert len(first["items"]) == 2
+
+    second = client.get("/api/tasks/batches", params={"limit": 2, "offset": 2}).json()
+    assert second["total"] == 3
+    assert len(second["items"]) == 1

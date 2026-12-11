@@ -103,6 +103,9 @@ export default function Tasks() {
   // 视图：按批次分组（默认）或平铺。批次 = 一次触发的一组任务，避免同账号数 × 计划的列表过长
   const [view, setView] = useState<'batch' | 'flat'>(searchParams.get('view') === 'flat' ? 'flat' : 'batch');
   const [batches, setBatches] = useState<TaskBatch[]>([]);
+  const [batchTotal, setBatchTotal] = useState(0);
+  const [batchPage, setBatchPage] = useState(1);
+  const [batchPageSize, setBatchPageSize] = useState(20);
   const [ungrouped, setUngrouped] = useState<Task[]>([]);
   const batchSeq = useRef(0);
   const scheduleId = searchParams.get('schedule') ?? undefined;
@@ -150,10 +153,12 @@ export default function Tasks() {
         status: filters.status,
         schedule_id: scheduleId,
         q: keyword.trim() || undefined,
-        limit: 20,
+        limit: batchPageSize,
+        offset: (batchPage - 1) * batchPageSize,
       });
       if (seq !== batchSeq.current) return;
       setBatches(result.items);
+      setBatchTotal(result.total);
       setUngrouped(result.ungrouped);
     } catch (exc) {
       if (seq === batchSeq.current) message.error(extractError(exc));
@@ -167,10 +172,11 @@ export default function Tasks() {
   useEffect(() => {
     void activeLoad(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, filters, page, pageSize, scheduleId, keyword]);
+  }, [view, filters, page, pageSize, scheduleId, keyword, batchPage, batchPageSize]);
 
   const changeFilter = (patch: Partial<typeof filters>) => {
     setPage(1);
+    setBatchPage(1);
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
@@ -421,7 +427,7 @@ export default function Tasks() {
 
   const MANUAL_BATCH = '__manual__';
   const batchRows: TaskBatch[] = [...batches];
-  if (ungrouped.length > 0) {
+  if (ungrouped.length > 0 && batchPage === 1) {
     const counts: Partial<Record<TaskStatus, number>> = {};
     ungrouped.forEach((task) => {
       counts[task.status] = (counts[task.status] ?? 0) + 1;
@@ -521,6 +527,7 @@ export default function Tasks() {
               onChange={(value) => {
                 setKeyword(value);
                 setPage(1);
+                setBatchPage(1);
               }}
             />
             <Segmented
@@ -550,7 +557,11 @@ export default function Tasks() {
               placeholder="Profile"
               style={{ width: 130 }}
               value={filters.profile}
-              options={profiles.map((item) => ({ value: item.id, label: item.id }))}
+              optionFilterProp="label"
+              options={profiles.map((item) => ({
+                value: item.id,
+                label: item.name ? `${item.name}（${item.id}）` : item.id,
+              }))}
               onChange={(value) => changeFilter({ profile: value })}
             />
             <Select
@@ -559,7 +570,12 @@ export default function Tasks() {
               placeholder="Workflow"
               style={{ width: 200 }}
               value={filters.workflow}
-              options={workflows.map((item) => ({ value: item.id, label: item.id }))}
+              optionFilterProp="label"
+              showSearch
+              options={workflows.map((item) => ({
+                value: item.id,
+                label: item.name ? `${item.name}（${item.id}）` : item.id,
+              }))}
               onChange={(value) => changeFilter({ workflow: value })}
             />
             <Select
@@ -589,21 +605,38 @@ export default function Tasks() {
             dataSource={batchRows}
             expandable={{
               expandedRowRender: (record) => (
-                <Table
-                  rowKey="id"
-                  size="small"
-                  columns={batchChildColumns}
-                  dataSource={record.tasks}
-                  pagination={false}
-                  locale={{ emptyText: '该批次没有任务' }}
-                />
+                <>
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    columns={batchChildColumns}
+                    dataSource={record.tasks}
+                    pagination={{ pageSize: 10, size: 'small', showSizeChanger: false }}
+                    locale={{ emptyText: '该批次没有任务' }}
+                  />
+                  {record.tasks_truncated && (
+                    <div style={{ marginTop: 6, color: 'var(--ant-color-text-secondary)', fontSize: 12 }}>
+                      仅显示最近 {record.tasks.length} 条；要看全部请切到「平铺」并按 Workflow 筛选
+                    </div>
+                  )}
+                </>
               ),
               rowExpandable: (record) => record.tasks.length > 0,
             }}
-            pagination={false}
+            pagination={{
+              current: batchPage,
+              pageSize: batchPageSize,
+              total: batchTotal + (ungrouped.length > 0 ? 1 : 0),
+              showSizeChanger: true,
+              pageSizeOptions: [20, 50, 100],
+              onChange: (nextPage, nextSize) => {
+                setBatchPage(nextPage);
+                setBatchPageSize(nextSize);
+              },
+              showTotal: (count) => `共 ${count} 个批次`,
+            }}
             scroll={{ x: 1100 }}
             locale={{ emptyText: '暂无任务' }}
-            footer={() => `最近 ${batchRows.length} 个批次，切到「平铺」可查看全部任务`}
           />
         ) : (
           <Table

@@ -157,6 +157,7 @@ export const api = {
     schedule_id?: string;
     q?: string;
     limit?: number;
+    offset?: number;
   }): Promise<{ items: TaskBatch[]; ungrouped: Task[]; total: number }> => {
     const data = (await http.get('/tasks/batches', { params })).data;
     return { items: data.items, ungrouped: data.ungrouped, total: data.total };

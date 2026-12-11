@@ -679,7 +679,7 @@ BROWSER_AGENT_LIVE=1 python -m pytest tests/test_live_profiles.py -v
 
 | 项 | 结果 |
 |---|---|
-| 单元测试 | 293 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组、一条计划多账号扇出等） |
+| 单元测试 | 294 passed, 9 skipped（含审查修复回归、示例 Workflow 守护、任务中心批次分组、一条计划多账号扇出等） |
 | 真实浏览器测试 | 9 passed（profiles 6 + scheduler 3） |
 | HTTP / MCP 联调 | REST 提交真实任务 → SUCCESS；MCP 43 个工具齐全，`inspect_page` 在真实百度页面返回 89 个候选元素与 XPath/CSS 建议，`create/update/rollback` 全链路可用，`submit_task` 真实执行成功 |
 | 前端构建 | `tsc -b && vite build` 通过（JS 1.28MB / gzip 410KB） |

@@ -119,7 +119,8 @@ class TaskManager:
         schedule_id: str | None = None,
         keyword: str | None = None,
         limit: int = 20,
-        tasks_per_batch: int = 100,
+        offset: int = 0,
+        tasks_per_batch: int = 50,
         ungrouped_limit: int = 20,
     ) -> dict[str, Any]:
         """按批次聚合：一次触发 = 一行，手动提交（无 batch_id）单独归组。
@@ -128,6 +129,7 @@ class TaskManager:
         但组内状态计数按整批统计——这样筛「失败」时仍能看到同批的成功数。
         """
         limit = max(1, min(limit, 100))
+        offset = max(0, int(offset))
         conditions = self._filters(profile_id, workflow_id, status)
         if schedule_id:
             conditions.append(TaskRecord.schedule_id == schedule_id)
@@ -145,8 +147,19 @@ class TaskManager:
             ).where(TaskRecord.batch_id.is_not(None))
             for condition in conditions:
                 base = base.where(condition)
+            # 批次总数（分页用）：与列表同条件去重计数
+            count_stmt = select(func.count(func.distinct(TaskRecord.batch_id))).where(
+                TaskRecord.batch_id.is_not(None)
+            )
+            for condition in conditions:
+                count_stmt = count_stmt.where(condition)
+            batch_total = int(session.scalar(count_stmt) or 0)
+
             rows = session.execute(
-                base.group_by(TaskRecord.batch_id).order_by(func.min(created).desc()).limit(limit)
+                base.group_by(TaskRecord.batch_id)
+                .order_by(func.min(created).desc())
+                .limit(limit)
+                .offset(offset)
             ).all()
             batch_ids = [row[0] for row in rows]
 
@@ -173,6 +186,7 @@ class TaskManager:
                 items.append(
                     {
                         "batch_id": batch_id,
+                        "tasks_truncated": int(total) > len(tasks),
                         "trigger_at": _as_utc(first_at),
                         "last_at": _as_utc(last_at),
                         "total": int(total),
@@ -193,7 +207,7 @@ class TaskManager:
                 for record in session.scalars(manual.order_by(created.desc()).limit(ungrouped_limit))
             ]
 
-        return {"items": items, "ungrouped": ungrouped, "total": len(items)}
+        return {"items": items, "ungrouped": ungrouped, "total": batch_total}
 
     def list_batch_retryable(self, batch_id: str) -> list[TaskInfo]:
         """取某批次里处于可重试终态的任务（失败/超时/取消）。"""

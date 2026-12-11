@@ -81,6 +81,8 @@ export interface TaskBatch {
   trigger_at: string | null;
   last_at: string | null;
   total: number;
+  /** 子任务是否被截断（每批只返回最近 20 条，避免轮询响应过大） */
+  tasks_truncated?: boolean;
   counts: Partial<Record<TaskStatus, number>>;
   workflow_id: string | null;
   workflow_name: string | null;

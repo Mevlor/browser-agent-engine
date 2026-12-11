@@ -61,6 +61,7 @@ def list_task_batches(
     schedule_id: str | None = None,
     q: str | None = None,
     limit: int = 20,
+    offset: int = 0,
     engine: BrowserAgentEngine = Depends(get_engine),
 ) -> dict:
     """任务中心分组视图：一次触发 = 一行，手动提交归入 ungrouped。"""
@@ -79,6 +80,7 @@ def list_task_batches(
         schedule_id=schedule_id,
         keyword=q,
         limit=limit,
+        offset=offset,
     )
     items = [
         {**{key: value for key, value in item.items() if key != "tasks"},
@@ -89,6 +91,8 @@ def list_task_batches(
         "success": True,
         "items": items,
         "total": data["total"],
+        "limit": limit,
+        "offset": offset,
         "ungrouped": [task.model_dump(mode="json") for task in data["ungrouped"]],
     }
 
