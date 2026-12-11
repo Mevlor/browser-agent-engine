@@ -135,6 +135,8 @@ export default function Schedules() {
   const [editing, setEditing] = useState<ScheduleInfo | null>(null);
   const [saving, setSaving] = useState(false);
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [form] = Form.useForm<FormValues>();
   const [overrideForm] = Form.useForm();
   // 账号级参数覆盖：profile_id -> 覆盖项；空对象表示只用公共参数
@@ -538,10 +540,22 @@ export default function Schedules() {
           rowKey="id"
           size="small"
           columns={columns}
-          dataSource={items}
+          dataSource={visibleSchedules}
           loading={loading}
-          pagination={false}
+          pagination={{
+            current: page,
+            pageSize,
+            total: visibleSchedules.length,
+            showSizeChanger: true,
+            pageSizeOptions: [20, 50, 100],
+            onChange: (nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            },
+            showTotal: (count) => `共 ${count} 个计划`,
+          }}
           scroll={{ x: 1000 }}
+          locale={{ emptyText: keyword ? '没有匹配的计划' : '还没有计划任务' }}
         />
       </Card>
 
