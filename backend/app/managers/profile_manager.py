@@ -767,7 +767,13 @@ class ProfileManager:
         options.set_user_data_path(str(profile.user_data_path))
         options.set_argument("--no-first-run")
         options.set_argument("--no-default-browser-check")
-        options.set_argument("--disable-blink-features=AutomationControlled")
+        # 不再传 --disable-blink-features=AutomationControlled：
+        # 实测（Chrome 158 + CDP 连接）navigator.webdriver 本就为 false，该参数只换来
+        # Chrome 顶部「不受支持的命令行标记」提示条。需要时可经 browser.extra_args 加回。
+        #
+        # DrissionPage 默认把通知权限写死成 2（阻止），新用户不可能出现该状态，属弱指纹；
+        # 删掉这个键，恢复成 Chrome 默认的「询问」。
+        options.remove_pref_from_file("profile.default_content_setting_values.notifications")
         for arg in self.settings.browser.extra_args:
             options.set_argument(arg)
         if self.settings.browser.headless:

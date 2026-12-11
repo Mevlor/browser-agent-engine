@@ -192,8 +192,11 @@ def run(
         for arg in list(options.arguments):
             options.remove_argument(arg)
     if not no_flag:
-        # 与 profile_manager.build_options 完全一致的自动化参数
+        # 历史参数：引擎已不再传，这里保留开关用于对照实验
         options.set_argument("--disable-blink-features=AutomationControlled")
+    if not strip_defaults:
+        # 与 profile_manager.build_options 保持一致：删掉 DrissionPage 写死的通知权限
+        options.remove_pref_from_file("profile.default_content_setting_values.notifications")
     options.set_argument("--window-size=1280,900")
     if headless:
         options.headless(True)
