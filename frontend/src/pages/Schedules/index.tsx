@@ -173,6 +173,11 @@ export default function Schedules() {
     }
   }, [message]);
 
+  // 首屏主动加载（非静默，显示加载态）；轮询从第一个周期开始，避免重复请求
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   usePolling(() => load(true), 10000, true, false);
 
   useEffect(() => {

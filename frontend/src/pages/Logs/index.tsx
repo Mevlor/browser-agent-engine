@@ -106,7 +106,7 @@ export default function Logs() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
 
-  usePolling(load, 2000, !!taskId && (!task || !isTerminal(task.status)));
+  usePolling(load, 2000, !!taskId && (!task || !isTerminal(task.status)), false);
 
   const select = (value?: string) => {
     setTaskId(value);

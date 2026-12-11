@@ -95,7 +95,7 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, taskId]);
 
-  usePolling(load, 2000, open && !!taskId && (!task || !isTerminal(task.status)));
+  usePolling(load, 2000, open && !!taskId && (!task || !isTerminal(task.status)), false);
 
   const act = async (action: 'cancel' | 'retry') => {
     if (!taskId) return;
