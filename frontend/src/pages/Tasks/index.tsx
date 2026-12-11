@@ -108,6 +108,8 @@ export default function Tasks() {
   const [batchPageSize, setBatchPageSize] = useState(20);
   const [ungrouped, setUngrouped] = useState<Task[]>([]);
   const batchSeq = useRef(0);
+  // 在途的「非静默」请求数：只有归零才关 loading，避免先发的请求被轮询顶掉后留下转圈
+  const visiblePending = useRef(0);
   const scheduleId = searchParams.get('schedule') ?? undefined;
   const [drawerTask, setDrawerTask] = useState<string | null>(searchParams.get('task'));
 
@@ -122,7 +124,10 @@ export default function Tasks() {
   // silent=true 用于轮询：不闪加载图标，只在手动刷新/切换筛选时显示
   const load = async (silent = false) => {
     const seq = ++loadSeq.current;
-    if (!silent) setLoading(true);
+    if (!silent) {
+      visiblePending.current += 1;
+      setLoading(true);
+    }
     try {
       const result = await api.listTasks({
         profile: filters.profile,
@@ -138,14 +143,20 @@ export default function Tasks() {
     } catch (exc) {
       if (seq === loadSeq.current) message.error(extractError(exc));
     } finally {
-      if (seq === loadSeq.current && !silent) setLoading(false);
+      if (!silent) {
+        visiblePending.current = Math.max(0, visiblePending.current - 1);
+        if (visiblePending.current === 0) setLoading(false);
+      }
     }
   };
 
   // 分组视图：服务端按批次聚合，手动提交（无批次）单独一组
   const loadBatches = async (silent = false) => {
     const seq = ++batchSeq.current;
-    if (!silent) setLoading(true);
+    if (!silent) {
+      visiblePending.current += 1;
+      setLoading(true);
+    }
     try {
       const result = await api.listTaskBatches({
         profile: filters.profile,
@@ -163,7 +174,10 @@ export default function Tasks() {
     } catch (exc) {
       if (seq === batchSeq.current) message.error(extractError(exc));
     } finally {
-      if (seq === batchSeq.current && !silent) setLoading(false);
+      if (!silent) {
+        visiblePending.current = Math.max(0, visiblePending.current - 1);
+        if (visiblePending.current === 0) setLoading(false);
+      }
     }
   };
 
@@ -180,7 +194,7 @@ export default function Tasks() {
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
-  usePolling(() => activeLoad(true), 4000);
+  usePolling(() => activeLoad(true), 4000, true, false);
 
   useEffect(() => {
     Promise.all([api.listProfiles({ limit: 500 }), api.listWorkflows({ limit: 500 })])

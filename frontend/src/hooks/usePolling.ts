@@ -4,7 +4,12 @@ import { useEffect, useRef } from 'react';
  * 轮询：页面隐藏时跳过请求，避免后台标签页堆积。
  * fn 通过 ref 保存，调用方无需 useCallback。
  */
-export function usePolling(fn: () => void | Promise<void>, intervalMs: number, enabled = true) {
+export function usePolling(
+  fn: () => void | Promise<void>,
+  intervalMs: number,
+  enabled = true,
+  immediate = true,
+) {
   const ref = useRef(fn);
   ref.current = fn;
 
@@ -27,10 +32,14 @@ export function usePolling(fn: () => void | Promise<void>, intervalMs: number, e
       }
     };
 
-    tick();
+    if (immediate) {
+      tick();
+    } else {
+      timer = window.setTimeout(tick, intervalMs);
+    }
     return () => {
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [intervalMs, enabled]);
+  }, [intervalMs, enabled, immediate]);
 }

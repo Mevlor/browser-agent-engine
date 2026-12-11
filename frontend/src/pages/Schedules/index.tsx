@@ -173,7 +173,7 @@ export default function Schedules() {
     }
   }, [message]);
 
-  usePolling(() => load(true), 10000);
+  usePolling(() => load(true), 10000, true, false);
 
   useEffect(() => {
     Promise.all([api.listWorkflows({ limit: 500 }), api.listProfiles({ limit: 500 })])

@@ -57,7 +57,7 @@ export default function Profiles() {
     }
   };
 
-  usePolling(load, 4000);
+  usePolling(load, 4000, true, false);
 
   // 翻页/改页大小立即加载，不用等下一轮轮询
   useEffect(() => {
