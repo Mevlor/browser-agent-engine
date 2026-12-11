@@ -249,6 +249,8 @@ export interface LibModuleMeta {
   used_by: string[];
   /** 引用方展示名（名称（ID）），用于 tooltip 更直观 */
   used_by_labels?: string[];
+  /** 结构化引用：名称 + ID，前端按「名称（主）+ ID（辅）」逐行展示 */
+  references?: { id: string; name: string }[];
 }
 
 export interface ScheduleTarget {

@@ -1,4 +1,4 @@
-import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag, Tooltip } from 'antd';
+import { Alert, App as AntdApp, Button, Card, Input, Modal, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -100,10 +100,21 @@ export default function LibModules() {
         count > 0 ? (
           <Tooltip
             title={
-              <div>
-                {(record.used_by_labels ?? record.used_by).map((label) => (
-                  <div key={label}>{label}</div>
-                ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {(record.references ?? []).length > 0
+                  ? record.references!.map((ref) => (
+                      <div key={ref.id}>
+                        <span>{ref.name || ref.id}</span>
+                        {ref.name && ref.name !== ref.id && (
+                          <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 6 }}>
+                            {ref.id}
+                          </Typography.Text>
+                        )}
+                      </div>
+                    ))
+                  : (record.used_by_labels ?? record.used_by).map((label) => (
+                      <div key={label}>{label}</div>
+                    ))}
               </div>
             }
           >

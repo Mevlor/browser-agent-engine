@@ -732,6 +732,7 @@ class BrowserAgentEngine:
                 f"{names[workflow_id]}（{workflow_id}）" if names.get(workflow_id) else workflow_id
                 for workflow_id in used_by
             ]
+            references = [{"id": workflow_id, "name": names.get(workflow_id, "")} for workflow_id in used_by]
             items.append(
                 {
                     "name": relative,
@@ -740,6 +741,7 @@ class BrowserAgentEngine:
                     "ref_count": len(used_by),
                     "used_by": used_by,
                     "used_by_labels": used_by_labels,
+                    "references": references,
                 }
             )
         return items
