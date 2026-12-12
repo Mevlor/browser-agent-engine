@@ -227,7 +227,12 @@ export default function Settings() {
               </Form.Item>
             </Col>
             <Col span={8}>
-              <Form.Item name="default_timeout" label="任务默认超时（秒）" rules={[{ required: true }]}>
+              <Form.Item
+                name="default_timeout"
+                label="任务默认超时（秒）"
+                rules={[{ required: true }]}
+                tooltip="只对 Workflow 里没写 timeout 的任务生效；流程 manifest 自己声明的超时优先（例如登录类流程 1800 秒）"
+              >
                 <InputNumber min={1} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
