@@ -316,6 +316,11 @@ class BrowserAgentEngine:
     def stop_profile(self, profile_id: str) -> dict[str, Any]:
         return self._profile_dict(self.pm.get_profile(profile_id), self.pm.stop_profile(profile_id))
 
+    def force_kill_profile(self, profile_id: str) -> dict[str, Any]:
+        """强制结束该 Profile 的浏览器进程（关闭卡住时的兜底）。"""
+        status = self.pm.force_kill(profile_id)
+        return self._profile_dict(self.pm.get_profile(profile_id), status)
+
     def get_profile_status(self, profile_id: str) -> dict[str, Any]:
         return self._profile_dict(self.pm.get_profile(profile_id), self.pm.get_profile_status(profile_id))
 

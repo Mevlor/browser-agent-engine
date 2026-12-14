@@ -111,6 +111,8 @@ export const api = {
   ): Promise<Profile> => (await http.put(`/profiles/${id}`, payload)).data.profile,
   startProfile: async (id: string): Promise<Profile> =>
     (await http.post(`/profiles/${id}/start`)).data.profile,
+  forceKillProfile: async (id: string): Promise<Profile> =>
+    (await http.post(`/profiles/${id}/force-kill`)).data.profile,
   stopProfile: async (id: string): Promise<Profile> =>
     (await http.post(`/profiles/${id}/stop`)).data.profile,
 

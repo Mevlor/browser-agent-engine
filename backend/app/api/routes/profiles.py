@@ -55,6 +55,12 @@ def stop_profile(profile_id: str, engine: BrowserAgentEngine = Depends(get_engin
     return {"success": True, "profile": engine.stop_profile(profile_id)}
 
 
+@router.post("/{profile_id}/force-kill")
+def force_kill_profile(profile_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
+    """强制结束浏览器进程：用于关闭卡住、Profile 停在隔离态时。"""
+    return {"success": True, "profile": engine.force_kill_profile(profile_id)}
+
+
 @router.get("/{profile_id}/status")
 def get_profile_status(profile_id: str, engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
     return {"success": True, "profile": engine.get_profile_status(profile_id)}

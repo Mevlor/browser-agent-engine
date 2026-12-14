@@ -65,10 +65,15 @@ export default function Profiles() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, pageSize, keyword]);
 
-  const runAction = async (action: 'start' | 'stop', profile: Profile) => {
+  const runAction = async (action: 'start' | 'stop' | 'force-kill', profile: Profile) => {
     setLoading(true);
     try {
-      const updated = action === 'start' ? await api.startProfile(profile.id) : await api.stopProfile(profile.id);
+      const updated =
+        action === 'start'
+          ? await api.startProfile(profile.id)
+          : action === 'stop'
+            ? await api.stopProfile(profile.id)
+            : await api.forceKillProfile(profile.id);
       message.success(`${profile.id} → ${updated.status}`);
       await load();
     } catch (exc) {
@@ -201,6 +206,16 @@ export default function Profiles() {
               关闭
             </Button>
           </Popconfirm>
+          {(record.status === 'STOPPING' || record.status === 'ERROR') && (
+            <Popconfirm
+              title={`强制结束 ${record.id} 的浏览器进程？正在执行的任务会被中断。`}
+              onConfirm={() => runAction('force-kill', record)}
+            >
+              <Button size="small" type="link" danger>
+                强制停止
+              </Button>
+            </Popconfirm>
+          )}
         </Space>
       ),
     },

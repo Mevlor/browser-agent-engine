@@ -542,12 +542,20 @@ class ProfileManager:
 
         # 进程没退出就不能释放目录锁：否则新 Chrome 会和正在退出的旧进程抢同一个 user_data_path
         if session.pid and not _wait_process_gone(session.pid, timeout=3.0):
-            session.last_error = (
-                f"浏览器进程 {session.pid} 未在 3s 内退出，Profile 保持隔离"
-                "；请重试停止或手动结束该进程"
+            # 优雅退出超时：Chrome 有时会留下僵尸主进程或子进程（多开同时关闭时更常见），
+            # 直接结束进程树再判定，避免 Profile 卡在隔离态只能重启引擎。
+            self._log.warning(
+                f"关闭 {profile_id} 时进程 {session.pid} 未在 3s 内退出，改为强制结束进程树"
             )
-            self._log.error(f"关闭 {profile_id} 时进程 {session.pid} 未退出，保留目录锁")
-            raise ProfileIsolated(profile_id, session.last_error)
+            _kill_process_tree(session.pid)
+            if not _wait_process_gone(session.pid, timeout=5.0):
+                session.last_error = (
+                    f"浏览器进程 {session.pid} 未在 8s 内退出（已尝试强制结束），Profile 保持隔离"
+                    "；请点「强制停止」或手动结束该进程"
+                )
+                self._log.error(f"关闭 {profile_id} 时进程 {session.pid} 仍未退出，保留目录锁")
+                raise ProfileIsolated(profile_id, session.last_error)
+            session.last_error = "浏览器进程未响应正常关闭，已强制结束进程树"
 
         self._finalize_session(session)
         if error is not None:
