@@ -21,42 +21,9 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
 import MarkdownView from '../../components/MarkdownView';
+import SourceCode from '../../components/SourceCode';
 import SearchBox from '../../components/SearchBox';
 import type { ParamSpec, WorkflowDetail, WorkflowInfo, WorkflowSource } from '../../types';
-
-/** 只读代码视图：左侧行号、右侧源码，整体滚动，不做编辑。 */
-function CodeView({ code, height = 520, wrap = false }: { code: string; height?: number; wrap?: boolean }) {
-  const lines = code.split('\n');
-  return (
-    <div
-      style={{
-        display: 'flex',
-        maxHeight: height,
-        overflow: 'auto',
-        background: '#fafafa',
-        border: '1px solid #f0f0f0',
-        borderRadius: 6,
-        fontFamily: 'Consolas, monospace',
-        fontSize: 12.5,
-        lineHeight: 1.65,
-      }}
-    >
-      <pre
-        style={{
-          margin: 0,
-          padding: '10px 10px 10px 14px',
-          color: '#bbb',
-          textAlign: 'right',
-          userSelect: 'none',
-          borderRight: '1px solid #f0f0f0',
-        }}
-      >
-        {lines.map((_, index) => index + 1).join('\n')}
-      </pre>
-      <pre style={{ margin: 0, padding: '10px 14px', flex: 1, whiteSpace: wrap ? 'pre-wrap' : 'pre' }}>{code}</pre>
-    </div>
-  );
-}
 
 const PARAM_COLUMNS: ColumnsType<{ name: string; spec: ParamSpec }> = [
   { title: '参数', dataIndex: 'name', width: 160 },
@@ -394,7 +361,7 @@ export default function Workflows() {
                         </Button>
                       ))}
                     </Space>
-                    <CodeView code={activeCode} height={560} />
+                    <SourceCode code={activeCode} filename={activeFile || sourceFiles[0].name} />
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       只读视图；要改代码请通过 MCP 写流程，或在 workdir 里编辑后重新扫描。
                     </Typography.Text>
