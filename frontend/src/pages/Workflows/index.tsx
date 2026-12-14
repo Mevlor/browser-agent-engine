@@ -365,9 +365,11 @@ export default function Workflows() {
                         </Button>
                       ))}
                     </Space>
-                    <div style={{ flex: 1, minHeight: 0 }}>
-                      <SourceCode code={activeCode} filename={activeFile || sourceFiles[0].name} />
-                    </div>
+                    <SourceCode
+                      code={activeCode}
+                      filename={activeFile || sourceFiles[0].name}
+                      height="calc(clamp(520px, 74vh, 1560px) - 170px)"
+                    />
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       只读视图；要改代码请通过 MCP 写流程，或在 workdir 里编辑后重新扫描。
                     </Typography.Text>
