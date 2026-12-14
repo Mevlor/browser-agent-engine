@@ -265,13 +265,17 @@ export default function Workflows() {
         title={detail ? `${detail.name || detail.id} · ${detail.id}@${detail.version}` : 'Workflow 详情'}
         open={detailOpen}
         onCancel={() => setDetailOpen(false)}
-        footer={null}
-        width={1080}
+        footer={
+          <Button onClick={() => setDetailOpen(false)}>关闭</Button>
+        }
+        width="clamp(960px, 62vw, 1680px)"
+        className="app-modal"
         destroyOnHidden
-        styles={{ body: { maxHeight: '78vh', overflowY: 'auto' } }}
+        styles={{ body: { height: 'clamp(520px, 74vh, 1560px)', overflow: 'hidden' } }}
       >
         {detail && (
-          <Tabs
+          <div className="modal-fill">
+            <Tabs
             items={[
               {
                 key: 'overview',
@@ -330,7 +334,7 @@ export default function Workflows() {
                 key: 'readme',
                 label: 'README',
                 children: (
-                  <MarkdownView text={detail.readme || '（未提供 README.md）'} height={560} />
+                  <MarkdownView text={detail.readme || '（未提供 README.md）'} />
                 ),
               },
               {
@@ -348,7 +352,7 @@ export default function Workflows() {
                     description={`${sourceError}（源码接口需要重启引擎后才会生效）`}
                   />
                 ) : sourceFiles.length ? (
-                  <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 10 }}>
                     <Space wrap size={6}>
                       {sourceFiles.map((file) => (
                         <Button
@@ -361,17 +365,20 @@ export default function Workflows() {
                         </Button>
                       ))}
                     </Space>
-                    <SourceCode code={activeCode} filename={activeFile || sourceFiles[0].name} />
+                    <div style={{ flex: 1, minHeight: 0 }}>
+                      <SourceCode code={activeCode} filename={activeFile || sourceFiles[0].name} />
+                    </div>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       只读视图；要改代码请通过 MCP 写流程，或在 workdir 里编辑后重新扫描。
                     </Typography.Text>
-                  </Space>
+                  </div>
                 ) : (
                   <Typography.Text type="secondary">没有读取到源码</Typography.Text>
                 ),
               },
             ]}
-          />
+            />
+          </div>
         )}
       </Modal>
     </>

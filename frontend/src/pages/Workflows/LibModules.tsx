@@ -219,10 +219,12 @@ export default function LibModules() {
         onOk={save}
         okText="保存"
         confirmLoading={saving}
-        width={960}
+        width="clamp(960px, 62vw, 1680px)"
+        className="app-modal"
         destroyOnHidden
+        styles={{ body: { height: 'clamp(520px, 74vh, 1560px)' } }}
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 12 }}>
           {!isNew && editingRefs.length > 0 && (
             <Alert
               type="warning"
@@ -239,18 +241,20 @@ export default function LibModules() {
               onChange={(e) => setName(e.target.value)}
             />
           )}
-          <Input.TextArea
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            rows={30}
-            style={{
-              fontFamily: 'Consolas, monospace',
-              fontSize: 13,
-              lineHeight: 1.65,
-              minHeight: 520,
-            }}
-          />
-        </Space>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <Input.TextArea
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              style={{
+                height: '100%',
+                resize: 'none',
+                fontFamily: 'Consolas, monospace',
+                fontSize: 13,
+                lineHeight: 1.65,
+              }}
+            />
+          </div>
+        </div>
       </Modal>
     </Card>
   );

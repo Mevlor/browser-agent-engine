@@ -7,13 +7,21 @@ import CodeMirror from '@uiw/react-codemirror';
  * 只读源码视图：CodeMirror + 语法高亮 + 行号 + 折叠。
  * 不可编辑（editable=false），用于 Workflow 详情里"看代码"。
  */
-export default function SourceCode({ code, filename }: { code: string; filename: string }) {
+export default function SourceCode({
+  code,
+  filename,
+  height = '100%',
+}: {
+  code: string;
+  filename: string;
+  height?: string;
+}) {
   const language = filename.endsWith('.json') ? json() : python();
   return (
-    <div style={{ border: '1px solid #2a2a2a', borderRadius: 6, overflow: 'hidden' }}>
+    <div style={{ border: '1px solid #2a2a2a', borderRadius: 6, overflow: 'hidden', height }}>
       <CodeMirror
         value={code}
-        height="min(560px, 62vh)"
+        height={height}
         theme={oneDark}
         extensions={[language]}
         editable={false}
