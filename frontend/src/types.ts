@@ -46,6 +46,14 @@ export interface WorkflowInfo {
   error: string | null;
 }
 
+export interface WorkflowSource {
+  entry: string;
+  code: string | null;
+  manifest: string | null;
+  extra_files: Record<string, string>;
+  files: string[];
+}
+
 export interface WorkflowDetail extends WorkflowInfo {
   readme: string | null;
   validation: { id: string; version: string | null; valid: boolean; errors: string[] };

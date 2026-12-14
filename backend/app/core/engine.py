@@ -320,8 +320,17 @@ class BrowserAgentEngine:
         return self._profile_dict(self.pm.get_profile(profile_id), self.pm.get_profile_status(profile_id))
 
     # ---------------------------- Workflow ----------------------------
+    @staticmethod
+    def _workflow_mtime(item: dict[str, Any]) -> float:
+        try:
+            return Path(item["path"]).stat().st_mtime
+        except OSError:
+            return 0.0
+
     def list_workflows(self, category: str | None = None, keyword: str | None = None) -> list[dict[str, Any]]:
         items = [self._workflow_dict(w) for w in self.registry.list_workflows(category=category)]
+        # 最新创建的排最上：manifest 没有创建时间，用目录修改时间近似（新建/更新都会刷新）
+        items.sort(key=self._workflow_mtime, reverse=True)
         text = (keyword or "").strip().lower()
         if not text:
             return items
@@ -719,7 +728,9 @@ class BrowserAgentEngine:
         if not root.is_dir():
             return items
         usage, names = self._lib_usage_map()
-        for path in sorted(root.rglob("*.py")):
+        # 最新修改的排前面：新建的模块立刻能在第一行看到
+        candidates = sorted(root.rglob("*.py"), key=lambda item: item.stat().st_mtime, reverse=True)
+        for path in candidates:
             stat = path.stat()
             relative = path.relative_to(root).as_posix()
             module_id = relative[:-3].replace("/", ".")

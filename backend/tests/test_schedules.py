@@ -341,3 +341,17 @@ def test_schedule_api_roundtrip(client, tmp_settings) -> None:
         "/api/schedules", json={"workflow_id": "no/such", "targets": [{"profile_id": "sched_p"}]}
     ).status_code == 404
     assert client.put("/api/schedules/sch_nope", json={"enabled": True}).status_code == 404
+
+
+def test_workflow_source_endpoint(client, tmp_settings) -> None:
+    """详情页「代码」标签：只读源码接口。"""
+    _add_workflow(tmp_settings.workflows_dir, "demo/src")
+    assert client.post("/api/workflows/rescan").status_code == 200
+
+    body = client.get("/api/workflows/demo/src/source").json()
+    assert body["success"] is True
+    source = body["source"]
+    assert source["entry"] == "workflow.py"
+    assert "def execute" in (source["code"] or "")
+    assert "manifest.json" in source["files"]
+    assert client.get("/api/workflows/no/such/source").status_code == 404

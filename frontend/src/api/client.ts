@@ -128,6 +128,16 @@ export const api = {
     (await http.post('/workflows/rescan')).data.items,
   getWorkflow: async (id: string): Promise<WorkflowDetail> =>
     (await http.get(`/workflows/${id}`)).data.workflow,
+  getWorkflowSource: async (
+    id: string,
+    version?: string,
+  ): Promise<{
+    entry: string;
+    code: string | null;
+    manifest: string | null;
+    extra_files: Record<string, string>;
+    files: string[];
+  }> => (await http.get(`/workflows/${id}/source`, { params: { version } })).data.source,
   enableWorkflow: async (id: string): Promise<WorkflowInfo> =>
     (await http.post(`/workflows/${id}/enable`)).data.workflow,
   disableWorkflow: async (id: string): Promise<WorkflowInfo> =>

@@ -34,6 +34,24 @@ def list_workflows(
     return {"success": True, "items": items, "total": total, "limit": limit, "offset": offset}
 
 
+@router.get("/{workflow_id:path}/source")
+def get_workflow_source(
+    workflow_id: str, version: str | None = None, engine: BrowserAgentEngine = Depends(get_engine)
+) -> dict:
+    """只读源码：详情页「代码」标签查看用，不提供写入。"""
+    data = engine.get_workflow_source(workflow_id, version)
+    return {
+        "success": True,
+        "source": {
+            "entry": data["entry"],
+            "code": data["code"],
+            "manifest": data["manifest"],
+            "extra_files": data["extra_files"],
+            "files": data["files"],
+        },
+    }
+
+
 # 必须声明在 /{workflow_id:path} 之前，否则会被路径参数吞掉
 @router.post("/import", status_code=201)
 async def import_workflow(

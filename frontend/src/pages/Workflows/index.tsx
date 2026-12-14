@@ -5,10 +5,12 @@ import {
   Button,
   Card,
   Descriptions,
-  Drawer,
+  Modal,
   Space,
+  Spin,
   Switch,
   Table,
+  Tabs,
   Tag,
   Typography,
   Upload,
@@ -18,8 +20,43 @@ import { Link } from 'react-router-dom';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, extractError } from '../../api/client';
+import MarkdownView from '../../components/MarkdownView';
 import SearchBox from '../../components/SearchBox';
-import type { ParamSpec, WorkflowDetail, WorkflowInfo } from '../../types';
+import type { ParamSpec, WorkflowDetail, WorkflowInfo, WorkflowSource } from '../../types';
+
+/** 只读代码视图：左侧行号、右侧源码，整体滚动，不做编辑。 */
+function CodeView({ code, height = 520, wrap = false }: { code: string; height?: number; wrap?: boolean }) {
+  const lines = code.split('\n');
+  return (
+    <div
+      style={{
+        display: 'flex',
+        maxHeight: height,
+        overflow: 'auto',
+        background: '#fafafa',
+        border: '1px solid #f0f0f0',
+        borderRadius: 6,
+        fontFamily: 'Consolas, monospace',
+        fontSize: 12.5,
+        lineHeight: 1.65,
+      }}
+    >
+      <pre
+        style={{
+          margin: 0,
+          padding: '10px 10px 10px 14px',
+          color: '#bbb',
+          textAlign: 'right',
+          userSelect: 'none',
+          borderRight: '1px solid #f0f0f0',
+        }}
+      >
+        {lines.map((_, index) => index + 1).join('\n')}
+      </pre>
+      <pre style={{ margin: 0, padding: '10px 14px', flex: 1, whiteSpace: wrap ? 'pre-wrap' : 'pre' }}>{code}</pre>
+    </div>
+  );
+}
 
 const PARAM_COLUMNS: ColumnsType<{ name: string; spec: ParamSpec }> = [
   { title: '参数', dataIndex: 'name', width: 160 },
@@ -46,6 +83,9 @@ export default function Workflows() {
   const [keyword, setKeyword] = useState('');
   const [detail, setDetail] = useState<WorkflowDetail | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [source, setSource] = useState<WorkflowSource | null>(null);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [activeFile, setActiveFile] = useState('');
 
   const load = async () => {
     const seq = ++loadSeq.current;
@@ -95,10 +135,29 @@ export default function Workflows() {
       if (seq !== detailSeq.current) return; // 快速点两行时只认最后一次
       setDetail(workflow);
       setDetailOpen(true);
+      setSource(null);
+      setSourceLoading(true);
+      try {
+        const loaded = await api.getWorkflowSource(id, workflow.version);
+        if (seq !== detailSeq.current) return;
+        setSource(loaded);
+        setActiveFile(loaded.entry);
+      } finally {
+        if (seq === detailSeq.current) setSourceLoading(false);
+      }
     } catch (exc) {
       if (seq === detailSeq.current) message.error(extractError(exc));
     }
   };
+
+  const sourceFiles = source
+    ? [
+        { name: source.entry, code: source.code ?? '' },
+        ...Object.entries(source.extra_files).map(([name, code]) => ({ name, code })),
+        { name: 'manifest.json', code: source.manifest ?? '' },
+      ]
+    : [];
+  const activeCode = sourceFiles.find((file) => file.name === activeFile)?.code ?? sourceFiles[0]?.code ?? '';
 
   const toggle = async (record: WorkflowInfo, enabled: boolean) => {
     try {
@@ -231,66 +290,112 @@ export default function Workflows() {
         />
       </Card>
 
-      <Drawer
-        title={detail ? `${detail.name} (${detail.id}@${detail.version})` : 'Workflow 详情'}
-        width={720}
+      <Modal
+        title={detail ? `${detail.name || detail.id} · ${detail.id}@${detail.version}` : 'Workflow 详情'}
         open={detailOpen}
-        onClose={() => setDetailOpen(false)}
-        extra={
-          detail && (
-            <Button
-              size="small"
-              onClick={async () => {
-                try {
-                  await api.downloadWorkflowExport(detail.id, detail.version);
-                } catch (error) {
-                  message.error(extractError(error));
-                }
-              }}
-            >
-              导出 ZIP
-            </Button>
-          )
-        }
+        onCancel={() => setDetailOpen(false)}
+        footer={null}
+        width={1080}
+        destroyOnHidden
+        styles={{ body: { maxHeight: '78vh', overflowY: 'auto' } }}
       >
         {detail && (
-          <Space direction="vertical" size={16} style={{ width: '100%' }}>
-            {detail.validation.errors.length > 0 && (
-              <Alert type="error" showIcon message="校验未通过" description={detail.validation.errors.join('；')} />
-            )}
-            <Descriptions size="small" column={1} bordered>
-              <Descriptions.Item label="描述">{detail.description || '-'}</Descriptions.Item>
-              <Descriptions.Item label="分类">{detail.category}</Descriptions.Item>
-              <Descriptions.Item label="入口">
-                {detail.entry} · {detail.function}()
-              </Descriptions.Item>
-              <Descriptions.Item label="目录">{detail.path}</Descriptions.Item>
-              <Descriptions.Item label="状态">
-                {detail.enabled ? <Tag color="success">已启用</Tag> : <Tag>已停用</Tag>}
-              </Descriptions.Item>
-            </Descriptions>
+          <Tabs
+            items={[
+              {
+                key: 'overview',
+                label: '概览',
+                children: (
+                  <Space direction="vertical" size={16} style={{ width: '100%' }}>
+                    {detail.validation.errors.length > 0 && (
+                      <Alert
+                        type="error"
+                        showIcon
+                        message="校验未通过"
+                        description={detail.validation.errors.join('；')}
+                      />
+                    )}
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <Button
+                        size="small"
+                        onClick={async () => {
+                          try {
+                            await api.downloadWorkflowExport(detail.id, detail.version);
+                          } catch (error) {
+                            message.error(extractError(error));
+                          }
+                        }}
+                      >
+                        导出 ZIP
+                      </Button>
+                    </div>
+                    <Descriptions size="small" column={1} bordered>
+                      <Descriptions.Item label="描述">{detail.description || '-'}</Descriptions.Item>
+                      <Descriptions.Item label="分类">{detail.category}</Descriptions.Item>
+                      <Descriptions.Item label="入口">
+                        {detail.entry} · {detail.function}()
+                      </Descriptions.Item>
+                      <Descriptions.Item label="目录">{detail.path}</Descriptions.Item>
+                      <Descriptions.Item label="状态">
+                        {detail.enabled ? <Tag color="success">已启用</Tag> : <Tag>已停用</Tag>}
+                      </Descriptions.Item>
+                    </Descriptions>
 
-            <div>
-              <Typography.Title level={5}>参数定义</Typography.Title>
-              <Table
-                rowKey="name"
-                size="small"
-                pagination={false}
-                columns={PARAM_COLUMNS}
-                dataSource={Object.entries(detail.params).map(([name, spec]) => ({ name, spec }))}
-                locale={{ emptyText: '该 Workflow 不需要参数' }}
-              />
-            </div>
-
-            <div>
-              <Typography.Title level={5}>README</Typography.Title>
-              <Card size="small" styles={{ body: { maxHeight: 320, overflow: 'auto', background: '#fafafa' } }}>
-                <pre>{detail.readme || '（未提供 README.md）'}</pre>
-              </Card>
-            </div>
-          </Space>
+                    <div>
+                      <Typography.Title level={5}>参数定义</Typography.Title>
+                      <Table
+                        rowKey="name"
+                        size="small"
+                        pagination={false}
+                        columns={PARAM_COLUMNS}
+                        dataSource={Object.entries(detail.params).map(([name, spec]) => ({ name, spec }))}
+                        locale={{ emptyText: '该 Workflow 不需要参数' }}
+                      />
+                    </div>
+                  </Space>
+                ),
+              },
+              {
+                key: 'readme',
+                label: 'README',
+                children: (
+                  <MarkdownView text={detail.readme || '（未提供 README.md）'} height={560} />
+                ),
+              },
+              {
+                key: 'code',
+                label: '代码',
+                children: sourceLoading ? (
+                  <div style={{ padding: 40, textAlign: 'center' }}>
+                    <Spin />
+                  </div>
+                ) : sourceFiles.length ? (
+                  <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                    <Space wrap size={6}>
+                      {sourceFiles.map((file) => (
+                        <Button
+                          key={file.name}
+                          size="small"
+                          type={file.name === (activeFile || sourceFiles[0].name) ? 'primary' : 'default'}
+                          onClick={() => setActiveFile(file.name)}
+                        >
+                          {file.name}
+                        </Button>
+                      ))}
+                    </Space>
+                    <CodeView code={activeCode} height={560} />
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      只读视图；要改代码请通过 MCP 写流程，或在 workdir 里编辑后重新扫描。
+                    </Typography.Text>
+                  </Space>
+                ) : (
+                  <Typography.Text type="secondary">没有读取到源码</Typography.Text>
+                ),
+              },
+            ]}
+          />
         )}
-      </Drawer>
+      </Modal>
     </>
   );
 }
