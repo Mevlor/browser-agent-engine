@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
+import ProfileCheckList from '../../components/ProfileCheckList';
 import SearchBox from '../../components/SearchBox';
 import { usePolling } from '../../hooks/usePolling';
 import type { ParamSpec, Profile, ScheduleInfo, WorkflowInfo } from '../../types';
@@ -586,20 +587,17 @@ export default function Schedules() {
           <Form.Item
             name="profile_ids"
             label="用哪些浏览器（账号）"
-            rules={[{ required: true, message: '至少选择一个账号' }]}
-            extra="到点每个账号各提交一个任务，共用同一批次；同一账号同时只跑一个任务"
+            extra="一次展开逐个勾选；到点每个账号各提交一个任务，共用同一批次"
+            rules={[
+              {
+                validator: (_, value: string[] | undefined) =>
+                  value && value.length
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('至少选择一个账号')),
+              },
+            ]}
           >
-            <Select
-              mode="multiple"
-              showSearch
-              optionFilterProp="label"
-              placeholder="选择账号，可多选"
-              options={profiles.map((item) => ({
-                value: item.id,
-                label: `${item.name || item.id}（${item.id}）${item.enabled ? '' : ' · 已停用'}`,
-                disabled: !item.enabled,
-              }))}
-            />
+            <ProfileCheckList profiles={profiles} />
           </Form.Item>
 
           {selectedProfiles.length > 0 && (
