@@ -85,6 +85,7 @@ export default function Workflows() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [source, setSource] = useState<WorkflowSource | null>(null);
   const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceError, setSourceError] = useState('');
   const [activeFile, setActiveFile] = useState('');
 
   const load = async () => {
@@ -136,12 +137,15 @@ export default function Workflows() {
       setDetail(workflow);
       setDetailOpen(true);
       setSource(null);
+      setSourceError('');
       setSourceLoading(true);
       try {
         const loaded = await api.getWorkflowSource(id, workflow.version);
         if (seq !== detailSeq.current) return;
         setSource(loaded);
         setActiveFile(loaded.entry);
+      } catch (error) {
+        if (seq === detailSeq.current) setSourceError(extractError(error));
       } finally {
         if (seq === detailSeq.current) setSourceLoading(false);
       }
@@ -369,6 +373,13 @@ export default function Workflows() {
                   <div style={{ padding: 40, textAlign: 'center' }}>
                     <Spin />
                   </div>
+                ) : sourceError ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message="读取源码失败"
+                    description={`${sourceError}（源码接口需要重启引擎后才会生效）`}
+                  />
                 ) : sourceFiles.length ? (
                   <Space direction="vertical" size={12} style={{ width: '100%' }}>
                     <Space wrap size={6}>
