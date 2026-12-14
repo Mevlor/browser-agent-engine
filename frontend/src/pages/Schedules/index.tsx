@@ -146,7 +146,6 @@ export default function Schedules() {
   // 覆盖表单的字段来源：打开弹窗时按 Workflow 详情取，保证与 manifest 一致
   const [overrideSpecs, setOverrideSpecs] = useState<Record<string, ParamSpec>>({});
   const mode = Form.useWatch('mode', form) ?? 'daily';
-  const selectedProfiles = Form.useWatch('profile_ids', form) ?? [];
   const selectedWorkflow = Form.useWatch('workflow_id', form);
   // 公共参数（用户填的 JSON）解析后用于提示「留空会继承什么」
   const publicParamsRaw = Form.useWatch('params', form) ?? '{}';
@@ -597,30 +596,12 @@ export default function Schedules() {
               },
             ]}
           >
-            <ProfileCheckList profiles={profiles} />
+            <ProfileCheckList
+              profiles={profiles}
+              overrides={overrides}
+              onEditParams={openOverride}
+            />
           </Form.Item>
-
-          {selectedProfiles.length > 0 && (
-            <div style={{ marginBottom: 16 }}>
-              {selectedProfiles.map((profileId) => {
-                const overrideCount = Object.keys(overrides[profileId] || {}).length;
-                return (
-                  <div
-                    key={profileId}
-                    style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' }}
-                  >
-                    <Tag>{profileId}</Tag>
-                    <span style={{ flex: 1, color: 'var(--color-text-secondary)', fontSize: 12 }}>
-                      {overrideCount > 0 ? `已覆盖 ${overrideCount} 项参数` : '使用公共参数'}
-                    </span>
-                    <Button size="small" type="link" onClick={() => openOverride(profileId)}>
-                      参数
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
 
           <Form.Item name="mode" label="频率">
             <Radio.Group optionType="button" options={MODE_OPTIONS} />

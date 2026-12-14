@@ -7,13 +7,22 @@ interface Props {
   value?: string[];
   onChange?: (value: string[]) => void;
   profiles: Profile[];
+  /** 每账号的参数覆盖（用于在行内显示「已覆盖 N 项 / 使用公共参数」） */
+  overrides?: Record<string, Record<string, unknown>>;
+  onEditParams?: (profileId: string) => void;
 }
 
 /**
  * 账号勾选列表：一次展开、逐行打勾，不用每选一个就重新打开下拉。
  * 用在计划任务表单的「用哪些浏览器」。
  */
-export default function ProfileCheckList({ value = [], onChange, profiles }: Props) {
+export default function ProfileCheckList({
+  value = [],
+  onChange,
+  profiles,
+  overrides,
+  onEditParams,
+}: Props) {
   const [keyword, setKeyword] = useState('');
 
   const filtered = useMemo(() => {
@@ -73,23 +82,41 @@ export default function ProfileCheckList({ value = [], onChange, profiles }: Pro
         {filtered.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配的账号" />
         ) : (
-          filtered.map((item) => (
-            <div key={item.id} style={{ padding: '2px 2px' }}>
-              <Checkbox
-                checked={value.includes(item.id)}
-                disabled={!item.enabled}
-                onChange={(event) => toggle(item.id, event.target.checked)}
+          filtered.map((item) => {
+            const checked = value.includes(item.id);
+            const overrideCount = Object.keys(overrides?.[item.id] || {}).length;
+            return (
+              <div
+                key={item.id}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px' }}
               >
-                {item.name ? `${item.name}（${item.id}）` : item.id}
-                {!item.enabled && (
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {' '}
-                    · 已停用
-                  </Typography.Text>
+                <Checkbox
+                  checked={checked}
+                  disabled={!item.enabled}
+                  onChange={(event) => toggle(item.id, event.target.checked)}
+                >
+                  {item.name ? `${item.name}（${item.id}）` : item.id}
+                  {!item.enabled && (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {' '}
+                      · 已停用
+                    </Typography.Text>
+                  )}
+                </Checkbox>
+                <span style={{ flex: 1 }} />
+                {checked && (
+                  <span style={{ fontSize: 12, color: '#8c8c8c' }}>
+                    {overrideCount > 0 ? `已覆盖 ${overrideCount} 项参数` : '使用公共参数'}
+                  </span>
                 )}
-              </Checkbox>
-            </div>
-          ))
+                {checked && onEditParams && (
+                  <Button size="small" type="link" onClick={() => onEditParams(item.id)}>
+                    参数
+                  </Button>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>
