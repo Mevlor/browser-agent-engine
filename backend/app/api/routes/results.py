@@ -18,11 +18,17 @@ def get_task_result(task_id: str, engine: BrowserAgentEngine = Depends(get_engin
 
 @router.get("/{task_id}/logs")
 def get_task_logs(
-    task_id: str, limit: int | None = None, engine: BrowserAgentEngine = Depends(get_engine)
+    task_id: str,
+    limit: int | None = None,
+    offset: int = 0,
+    tail: bool = False,
+    level: str | None = None,
+    engine: BrowserAgentEngine = Depends(get_engine),
 ) -> dict:
-    """任务日志。不传 limit 返回全部（页面查看用）；传 limit 可只取前 N 条。"""
-    logs = engine.get_task_logs(task_id, limit=limit)
-    return {"success": True, "total": len(logs), "items": logs}
+    """任务日志。不传 limit 返回全部（页面查看用）；total 为过滤后的总条数。"""
+    logs = engine.get_task_logs(task_id, limit=limit, offset=offset, tail=tail, level=level)
+    total = engine.count_task_logs(task_id, level=level)
+    return {"success": True, "total": total, "count": len(logs), "items": logs}
 
 
 @router.get("/{task_id}/archive")

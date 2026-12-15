@@ -61,9 +61,35 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
   const { message } = AntdApp.useApp();
   const [task, setTask] = useState<Task | null>(null);
   const [logs, setLogs] = useState<TaskLog[]>([]);
+  const [logTotal, setLogTotal] = useState(0);
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(20);
+  const [logsLoading, setLogsLoading] = useState(false);
   const [result, setResult] = useState<TaskResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadSeq = useRef(0);
+  const logsSeq = useRef(0);
+  const logQuery = useRef({ page: 1, size: 20 });
+
+  useEffect(() => {
+    logQuery.current = { page: logPage, size: logPageSize };
+  }, [logPage, logPageSize]);
+
+  const loadLogs = async (page: number, size: number, silent = false) => {
+    if (!taskId) return;
+    const seq = ++logsSeq.current;
+    if (!silent) setLogsLoading(true);
+    try {
+      const data = await api.taskLogs(taskId, { limit: size, offset: (page - 1) * size });
+      if (seq !== logsSeq.current) return;
+      setLogs(data.items);
+      setLogTotal(data.total);
+    } catch (exc) {
+      if (seq === logsSeq.current) setError(extractError(exc));
+    } finally {
+      if (seq === logsSeq.current && !silent) setLogsLoading(false);
+    }
+  };
 
   const load = async () => {
     if (!taskId) return;
@@ -72,9 +98,8 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
       const current = await api.getTask(taskId);
       if (seq !== loadSeq.current) return; // 已切到别的任务，丢弃旧响应
       setTask(current);
-      const currentLogs = await api.taskLogs(taskId);
-      if (seq !== loadSeq.current) return;
-      setLogs(currentLogs);
+      // 轮询时静默刷新当前页日志（不闪 loading）
+      void loadLogs(logQuery.current.page, logQuery.current.size, true);
       if (isTerminal(current.status)) {
         const nextResult = await api.taskResult(taskId);
         if (seq === loadSeq.current) setResult(nextResult);
@@ -89,11 +114,21 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
     if (open && taskId) {
       setTask(null);
       setLogs([]);
+      setLogTotal(0);
       setResult(null);
+      setLogPage(1);
       load();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, taskId]);
+
+  // 日志按页拉取（服务端分页）：翻页 / 改页大小 / 切任务都走这里
+  useEffect(() => {
+    if (open && taskId) {
+      void loadLogs(logPage, logPageSize);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, taskId, logPage, logPageSize]);
 
   usePolling(load, 2000, open && !!taskId && (!task || !isTerminal(task.status)), false);
 
@@ -207,10 +242,22 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                 <Table
                   rowKey="id"
                   size="small"
+                  loading={logsLoading}
                   columns={LOG_COLUMNS}
                   dataSource={logs}
-                  pagination={false}
-                  scroll={{ y: 'calc(clamp(520px, 74vh, 1560px) - 98px)' }}
+                  pagination={{
+                    current: logPage,
+                    pageSize: logPageSize,
+                    total: logTotal,
+                    showSizeChanger: true,
+                    pageSizeOptions: [20, 50, 100],
+                    showTotal: (count) => `共 ${count} 条日志`,
+                    onChange: (nextPage, nextSize) => {
+                      setLogPage(nextPage);
+                      setLogPageSize(nextSize);
+                    },
+                  }}
+                  scroll={{ y: 'calc(clamp(520px, 74vh, 1560px) - 154px)' }}
                   locale={{ emptyText: '暂无日志' }}
                 />
               ),

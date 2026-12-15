@@ -1085,9 +1085,22 @@ class BrowserAgentEngine:
                 failed.append({"task_id": task.id, "reason": str(exc)})
         return {"batch_id": batch_id, "retried": retried, "failed": failed}
 
-    def get_task_logs(self, task_id: str, limit: int | None = None) -> list[dict[str, Any]]:
+    def get_task_logs(
+        self,
+        task_id: str,
+        limit: int | None = None,
+        offset: int = 0,
+        tail: bool = False,
+        level: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """任务日志。limit=None 全部；tail=True 取最后 limit 条；level 按级别过滤。"""
         self.tm.get_task(task_id)  # 不存在时抛 TaskNotFound
-        return [entry.model_dump(mode="json") for entry in self.tm.get_logs(task_id, limit=limit)]
+        entries = self.tm.get_logs(task_id, limit=limit, offset=offset, tail=tail, level=level)
+        return [entry.model_dump(mode="json") for entry in entries]
+
+    def count_task_logs(self, task_id: str, level: str | None = None) -> int:
+        self.tm.get_task(task_id)
+        return self.tm.count_logs(task_id, level=level)
 
     def get_task_result(self, task_id: str) -> dict[str, Any]:
         task = self.get_task(task_id)

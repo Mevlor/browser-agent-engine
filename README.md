@@ -587,7 +587,7 @@ python scripts/check_mcp.py --submit --profile account_a
 | `list_workflow_history` / `rollback_workflow` | 查看历史快照与回滚；回滚前也会把当前版本存一份 |
 | `import_workflow_archive` / `export_workflow_archive` | 以 base64 的 ZIP 导入 / 导出 Workflow，便于迁移与备份 |
 | `create_profile` / `update_profile` / `delete_profile` | 新建 / 修改 / 删除 Profile；删除只删记录，**用户数据目录保留** |
-| `get_task_logs` / `retry_task` / `get_metrics` | 读日志（可按级别过滤）、复用原参数重跑、按 Workflow 看成功率与错误 Top |
+| `get_task_logs` / `retry_task` / `get_metrics` | 读日志（limit / offset 翻页、tail 取最后 N 条、level 级别过滤，返回 total 总数）、复用原参数重跑、按 Workflow 看成功率与错误 Top |
 | `pause_scheduler` / `resume_scheduler` / `clear_task_queue` | 暂停调度（拒新任务、队列停止出队）、恢复、清空排队任务（不动运行中） |
 | `get_system_status` | 调度器队列 / 暂停 / 降级 / 孤立线程、Profile 概况、CPU 与内存、鉴权状态 |
 | `list_knowledge` / `get_knowledge` / `remember` | 经验库读写：个人习惯、平台知识、踩过的坑；部分工具返回值会自动附 `knowledge_hints` |

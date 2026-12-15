@@ -567,21 +567,38 @@ def get_failure_context(
 @mcp_server.tool()
 def get_task_logs(
     task_id: Annotated[str, Field(description="任务 ID")],
-    limit: Annotated[int, Field(description="最多返回多少条（1-2000），按时间正序")] = 200,
+    limit: Annotated[int, Field(description="本次返回多少条（1-2000）")] = 200,
+    offset: Annotated[int, Field(description="跳过前多少条（从旧到新翻页），默认 0")] = 0,
+    tail: Annotated[
+        bool, Field(description="true=取最后 limit 条（看最近发生了什么）；false=从头按 offset 取")
+    ] = False,
     level: Annotated[
         str | None, Field(description="只看某个级别：INFO / WARNING / ERROR，不填返回全部")
     ] = None,
 ) -> dict[str, Any]:
-    """读取任务日志（按时间正序，最多 limit 条）。
+    """读取任务日志（始终按时间正序返回条目）。超长日志自由翻页：
 
-    level 可选 INFO / WARNING / ERROR。排查失败时先看这里，
-    通常比 DOM 更能说明「执行到哪一步停下的」。
+    - 默认：从旧到新取前 limit 条；
+    - 看最新：tail=true + limit=N，拿最后 N 条；
+    - 翻页：offset=200、limit=200 依次往后；返回值里的 total 是总条数；
+    - 过滤：level 在库里生效，返回的 total 也是过滤后的数量。
     """
-    logs = get_engine_ref().get_task_logs(task_id, limit=max(1, min(int(limit), 2000)))
-    if level:
-        wanted = level.strip().upper()
-        logs = [item for item in logs if str(item.get("level") or "").upper() == wanted]
-    return {"task_id": task_id, "total": len(logs), "items": logs}
+    logs = get_engine_ref().get_task_logs(
+        task_id,
+        limit=max(1, min(int(limit), 2000)),
+        offset=max(0, int(offset)),
+        tail=bool(tail),
+        level=level,
+    )
+    total = get_engine_ref().count_task_logs(task_id, level=level)
+    return {
+        "task_id": task_id,
+        "total": total,
+        "count": len(logs),
+        "offset": offset,
+        "tail": bool(tail),
+        "items": logs,
+    }
 
 
 @mcp_server.tool()

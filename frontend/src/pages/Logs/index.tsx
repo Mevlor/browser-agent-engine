@@ -85,7 +85,7 @@ export default function Logs() {
       const current = await api.getTask(taskId);
       if (seq !== loadSeq.current) return; // 已切到别的任务，丢弃旧响应
       setTask(current);
-      const nextLogs = await api.taskLogs(taskId);
+      const nextLogs = (await api.taskLogs(taskId)).items;
       if (seq !== loadSeq.current) return;
       setLogs(nextLogs);
       if (isTerminal(current.status)) {

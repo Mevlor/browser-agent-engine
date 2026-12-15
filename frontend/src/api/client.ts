@@ -205,7 +205,13 @@ export const api = {
 
   // ---- results ----
   taskResult: async (id: string): Promise<TaskResult> => (await http.get(`/tasks/${id}/result`)).data,
-  taskLogs: async (id: string): Promise<TaskLog[]> => (await http.get(`/tasks/${id}/logs`)).data.items,
+  taskLogs: async (
+    id: string,
+    params?: { limit?: number; offset?: number; tail?: boolean; level?: string },
+  ): Promise<{ items: TaskLog[]; total: number }> => {
+    const data = (await http.get(`/tasks/${id}/logs`, { params })).data;
+    return { items: data.items, total: data.total ?? data.items.length };
+  },
   taskFiles: async (id: string): Promise<Artifact[]> => (await http.get(`/tasks/${id}/files`)).data.items,
   taskScreenshots: async (id: string): Promise<Artifact[]> =>
     (await http.get(`/tasks/${id}/screenshots`)).data.items,

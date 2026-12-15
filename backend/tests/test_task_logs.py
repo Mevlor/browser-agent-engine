@@ -55,4 +55,25 @@ def test_logs_returns_all_beyond_500(ctx) -> None:
     assert all_logs["items"][-1]["message"] == "第 600 条日志"
 
     capped = client.get(f"/api/tasks/{task.id}/logs", params={"limit": 500}).json()
-    assert capped["total"] == 500
+    assert capped["total"] == all_logs["total"]  # total 是总数，不是本次返回数
+    assert len(capped["items"]) == 500
+
+    # 看最新 N 条
+    tail = client.get(f"/api/tasks/{task.id}/logs", params={"limit": 5, "tail": True}).json()
+    assert [item["message"] for item in tail["items"]] == [
+        f"第 {index} 条日志" for index in range(596, 601)
+    ]
+
+    # 按 offset 翻页：最后 10 条与 tail=10 一致
+    total = all_logs["total"]
+    page = client.get(
+        f"/api/tasks/{task.id}/logs", params={"limit": 10, "offset": total - 10}
+    ).json()
+    tail10 = client.get(f"/api/tasks/{task.id}/logs", params={"limit": 10, "tail": True}).json()
+    assert [item["id"] for item in page["items"]] == [item["id"] for item in tail10["items"]]
+
+    # 级别过滤：库里生效，total 也是过滤后的数量
+    info = client.get(f"/api/tasks/{task.id}/logs", params={"level": "INFO"}).json()
+    assert info["total"] == len(info["items"])
+    assert all(item["level"] == "INFO" for item in info["items"])
+    assert info["total"] >= 600

@@ -436,28 +436,60 @@ class TaskManager:
             result = session.query(TaskLogRecord).filter(TaskLogRecord.created_at < moment).delete()
             return int(result or 0)
 
-    def get_logs(self, task_id: str, limit: int | None = None) -> list[TaskLogEntry]:
-        """limit=None 返回全部日志；给了上限则按 1..20000 截断。"""
-        statement = (
-            select(TaskLogRecord)
-            .where(TaskLogRecord.task_id == task_id)
-            .order_by(TaskLogRecord.id)
-        )
-        if limit is not None:
-            statement = statement.limit(max(1, min(int(limit), 20000)))
-        with self.db.session() as session:
-            return [
-                TaskLogEntry(
-                    id=r.id,
-                    task_id=r.task_id,
-                    level=r.level,
-                    message=r.message,
-                    created_at=_as_utc(r.created_at),
-                )
-                for r in session.scalars(statement)
-            ]
+    def get_logs(
+        self,
+        task_id: str,
+        limit: int | None = None,
+        offset: int = 0,
+        tail: bool = False,
+        level: str | None = None,
+    ) -> list[TaskLogEntry]:
+        """任务日志查询。
 
-    # ---------------------------- 内部实现 ----------------------------
+        - limit=None：返回全部；给出上限时按 1..20000 截断
+        - offset：跳过前 N 条（从旧到新翻页）
+        - tail=True：取最后 limit 条（从最新往回），配合 limit 使用
+        - level：在数据库里按级别过滤（INFO / WARNING / ERROR）
+        """
+        statement = select(TaskLogRecord).where(TaskLogRecord.task_id == task_id)
+        if level and level.strip():
+            statement = statement.where(TaskLogRecord.level == level.strip().upper())
+
+        if tail and limit is not None:
+            statement = (
+                statement.order_by(TaskLogRecord.id.desc()).limit(max(1, min(int(limit), 20000)))
+            )
+            reverse = True
+        else:
+            statement = statement.order_by(TaskLogRecord.id).offset(max(0, int(offset)))
+            if limit is not None:
+                statement = statement.limit(max(1, min(int(limit), 20000)))
+            reverse = False
+
+        with self.db.session() as session:
+            rows = list(session.scalars(statement))
+        if reverse:
+            rows.reverse()
+        return [
+            TaskLogEntry(
+                id=r.id,
+                task_id=r.task_id,
+                level=r.level,
+                message=r.message,
+                created_at=_as_utc(r.created_at),
+            )
+            for r in rows
+        ]
+
+    def count_logs(self, task_id: str, level: str | None = None) -> int:
+        statement = select(func.count()).select_from(TaskLogRecord).where(
+            TaskLogRecord.task_id == task_id
+        )
+        if level and level.strip():
+            statement = statement.where(TaskLogRecord.level == level.strip().upper())
+        with self.db.session() as session:
+            return int(session.scalar(statement) or 0)
+
     @staticmethod
     def _keyword_condition(keyword: str | None):
         """搜索框：按任务 ID / Workflow / Profile 做包含匹配。"""
@@ -526,13 +558,6 @@ class TaskManager:
             schedule_id=record.schedule_id,
             schedule_name=record.schedule_name,
         )
-
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    """数据库存的是 naive UTC，对外序列化时补上时区，前端才能正确转本地时间。"""
-    if value is None:
-        return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
