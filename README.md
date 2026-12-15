@@ -323,7 +323,7 @@ TaskManager(database)
     get_task(task_id) / list_tasks(profile_id=..., workflow_id=..., status=..., limit, offset)
     mark_queued / mark_running / mark_success / mark_failed / mark_cancelled / mark_timeout
     reset_for_retry(task_id) / recover_interrupted() -> int
-    append_log(task_id, level, message) / get_logs(task_id, limit=500)
+    append_log(task_id, level, message) / get_logs(task_id, limit=None 全部)
     count_by_status() -> dict
 
 TaskScheduler(settings, task_manager, executor, registry, profile_manager,

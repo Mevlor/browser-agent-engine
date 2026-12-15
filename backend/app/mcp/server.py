@@ -567,7 +567,7 @@ def get_failure_context(
 @mcp_server.tool()
 def get_task_logs(
     task_id: Annotated[str, Field(description="任务 ID")],
-    limit: Annotated[int, Field(description="最多返回多少条（1-500），按时间正序")] = 200,
+    limit: Annotated[int, Field(description="最多返回多少条（1-2000），按时间正序")] = 200,
     level: Annotated[
         str | None, Field(description="只看某个级别：INFO / WARNING / ERROR，不填返回全部")
     ] = None,
@@ -577,7 +577,7 @@ def get_task_logs(
     level 可选 INFO / WARNING / ERROR。排查失败时先看这里，
     通常比 DOM 更能说明「执行到哪一步停下的」。
     """
-    logs = get_engine_ref().get_task_logs(task_id, limit=max(1, min(int(limit), 500)))
+    logs = get_engine_ref().get_task_logs(task_id, limit=max(1, min(int(limit), 2000)))
     if level:
         wanted = level.strip().upper()
         logs = [item for item in logs if str(item.get("level") or "").upper() == wanted]

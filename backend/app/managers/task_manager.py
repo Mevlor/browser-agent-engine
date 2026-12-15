@@ -436,13 +436,15 @@ class TaskManager:
             result = session.query(TaskLogRecord).filter(TaskLogRecord.created_at < moment).delete()
             return int(result or 0)
 
-    def get_logs(self, task_id: str, limit: int = 500) -> list[TaskLogEntry]:
+    def get_logs(self, task_id: str, limit: int | None = None) -> list[TaskLogEntry]:
+        """limit=None 返回全部日志；给了上限则按 1..20000 截断。"""
         statement = (
             select(TaskLogRecord)
             .where(TaskLogRecord.task_id == task_id)
             .order_by(TaskLogRecord.id)
-            .limit(max(1, min(limit, 2000)))
         )
+        if limit is not None:
+            statement = statement.limit(max(1, min(int(limit), 20000)))
         with self.db.session() as session:
             return [
                 TaskLogEntry(

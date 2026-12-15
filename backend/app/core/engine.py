@@ -1085,7 +1085,7 @@ class BrowserAgentEngine:
                 failed.append({"task_id": task.id, "reason": str(exc)})
         return {"batch_id": batch_id, "retried": retried, "failed": failed}
 
-    def get_task_logs(self, task_id: str, limit: int = 500) -> list[dict[str, Any]]:
+    def get_task_logs(self, task_id: str, limit: int | None = None) -> list[dict[str, Any]]:
         self.tm.get_task(task_id)  # 不存在时抛 TaskNotFound
         return [entry.model_dump(mode="json") for entry in self.tm.get_logs(task_id, limit=limit)]
 

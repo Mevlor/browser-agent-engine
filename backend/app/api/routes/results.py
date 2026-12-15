@@ -18,8 +18,9 @@ def get_task_result(task_id: str, engine: BrowserAgentEngine = Depends(get_engin
 
 @router.get("/{task_id}/logs")
 def get_task_logs(
-    task_id: str, limit: int = 500, engine: BrowserAgentEngine = Depends(get_engine)
+    task_id: str, limit: int | None = None, engine: BrowserAgentEngine = Depends(get_engine)
 ) -> dict:
+    """任务日志。不传 limit 返回全部（页面查看用）；传 limit 可只取前 N 条。"""
     logs = engine.get_task_logs(task_id, limit=limit)
     return {"success": True, "total": len(logs), "items": logs}
 
