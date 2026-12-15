@@ -4,7 +4,7 @@ import {
   App as AntdApp,
   Button,
   Descriptions,
-  Drawer,
+  Modal,
   Empty,
   Image,
   Popconfirm,
@@ -110,7 +110,7 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
   };
 
   return (
-    <Drawer
+    <Modal
       title={
         task
           ? `${task.workflow_name || task.workflow_id} · ${task.id}`
@@ -118,12 +118,15 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
             ? `任务 ${taskId}`
             : '任务详情'
       }
-      width={760}
       open={open}
-      onClose={onClose}
-      extra={
+      onCancel={onClose}
+      width="clamp(960px, 62vw, 1680px)"
+      className="app-modal"
+      destroyOnHidden
+      styles={{ body: { height: 'clamp(520px, 74vh, 1560px)', overflow: 'hidden' } }}
+      footer={
         <Space>
-          <Button size="small" icon={<ReloadOutlined />} onClick={load}>
+          <Button icon={<ReloadOutlined />} onClick={load}>
             刷新
           </Button>
           {task && !isTerminal(task.status) && (
@@ -131,24 +134,22 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
               title="取消后任务会被终止，且不可恢复。确定取消？"
               onConfirm={() => act('cancel')}
             >
-              <Button size="small" danger>
-                取消
-              </Button>
+              <Button danger>取消</Button>
             </Popconfirm>
           )}
-          {task && isTerminal(task.status) && (
-            <Button size="small" onClick={() => act('retry')}>
-              重试
-            </Button>
-          )}
+          {task && isTerminal(task.status) && <Button onClick={() => act('retry')}>重试</Button>}
+          <Button type="primary" onClick={onClose}>
+            关闭
+          </Button>
         </Space>
       }
     >
-      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
+      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
       {!task ? (
         <Empty description="加载中" />
       ) : (
-        <Tabs
+        <div className="modal-fill">
+          <Tabs
           items={[
             {
               key: 'overview',
@@ -209,7 +210,7 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                   columns={LOG_COLUMNS}
                   dataSource={logs}
                   pagination={false}
-                  scroll={{ y: 'calc(100vh - 250px)' }}
+                  scroll={{ y: 'calc(clamp(520px, 74vh, 1560px) - 240px)' }}
                   locale={{ emptyText: '暂无日志' }}
                 />
               ),
@@ -281,8 +282,9 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
               ),
             },
           ]}
-        />
+          />
+        </div>
       )}
-    </Drawer>
+    </Modal>
   );
 }

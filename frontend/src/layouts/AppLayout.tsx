@@ -2,7 +2,6 @@ import {
   ApiOutlined,
   DashboardOutlined,
   FieldTimeOutlined,
-  FileTextOutlined,
   KeyOutlined,
   PlayCircleOutlined,
   SettingOutlined,
@@ -28,9 +27,8 @@ const MENU = [
       { key: '/workflows/lib', label: <Link to="/workflows/lib">公共步骤库</Link> },
     ],
   },
-  { key: '/tasks', icon: <PlayCircleOutlined />, label: <Link to="/tasks">Task 任务中心</Link> },
   { key: '/schedules', icon: <FieldTimeOutlined />, label: <Link to="/schedules">计划任务</Link> },
-  { key: '/logs', icon: <FileTextOutlined />, label: <Link to="/logs">日志与结果</Link> },
+  { key: '/tasks', icon: <PlayCircleOutlined />, label: <Link to="/tasks">Task 任务中心</Link> },
   { key: '/credentials', icon: <KeyOutlined />, label: <Link to="/credentials">凭据库</Link> },
   { key: '/settings', icon: <SettingOutlined />, label: <Link to="/settings">系统设置</Link> },
 ];

@@ -24,7 +24,7 @@ import { api, extractError } from '../../api/client';
 import SearchBox from '../../components/SearchBox';
 import { NameId } from '../../components/NameId';
 import { isTerminal, TaskStatusTag } from '../../components/StatusTag';
-import TaskDetailDrawer from '../../components/TaskDetailDrawer';
+import TaskDetailModal from '../../components/TaskDetailModal';
 import { usePolling } from '../../hooks/usePolling';
 import type { ParamSpec, Profile, Task, TaskBatch, TaskStatus, WorkflowDetail, WorkflowInfo } from '../../types';
 import { formatDuration, formatTime } from '../../utils/format';
@@ -751,7 +751,7 @@ export default function Tasks() {
         </Form>
       </Modal>
 
-      <TaskDetailDrawer taskId={drawerTask} open={!!drawerTask} onClose={closeDrawer} onChanged={load} />
+      <TaskDetailModal taskId={drawerTask} open={!!drawerTask} onClose={closeDrawer} onChanged={load} />
     </>
   );
 }
