@@ -69,6 +69,7 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
   const [error, setError] = useState<string | null>(null);
   const loadSeq = useRef(0);
   const logsSeq = useRef(0);
+  const visibleLogPending = useRef(0);
   const logQuery = useRef({ page: 1, size: 20 });
 
   useEffect(() => {
@@ -77,8 +78,13 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
 
   const loadLogs = async (page: number, size: number, silent = false) => {
     if (!taskId) return;
+    // 用户正在翻页/改页大小时，轮询的静默刷新让路，避免把刚翻到的页顶掉
+    if (silent && visibleLogPending.current > 0) return;
     const seq = ++logsSeq.current;
-    if (!silent) setLogsLoading(true);
+    if (!silent) {
+      visibleLogPending.current += 1;
+      setLogsLoading(true);
+    }
     try {
       const data = await api.taskLogs(taskId, { limit: size, offset: (page - 1) * size });
       if (seq !== logsSeq.current) return;
@@ -87,7 +93,10 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
     } catch (exc) {
       if (seq === logsSeq.current) setError(extractError(exc));
     } finally {
-      if (seq === logsSeq.current && !silent) setLogsLoading(false);
+      if (!silent) {
+        visibleLogPending.current = Math.max(0, visibleLogPending.current - 1);
+        if (visibleLogPending.current === 0) setLogsLoading(false);
+      }
     }
   };
 
@@ -237,7 +246,7 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
             },
             {
               key: 'logs',
-              label: `日志 (${logs.length})`,
+              label: `日志 (${logTotal})`,
               children: (
                 <Table
                   rowKey="id"
