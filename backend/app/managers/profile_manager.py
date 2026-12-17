@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import json
 import os
 import queue
@@ -775,6 +777,11 @@ class ProfileManager:
         options.set_user_data_path(str(profile.user_data_path))
         options.set_argument("--no-first-run")
         options.set_argument("--no-default-browser-check")
+        # 默认窗口 1920×1080（--window-size 是整窗外框尺寸，实测 1920×1080 时外框 1920×1080、
+        # 页面内容区 1904×985；1080p 屏上会被任务栏挡住底部，所以按屏幕工作区收一下）
+        # 想换尺寸可在 browser.extra_args 里再传 --window-size
+        win_w, win_h = _window_size()
+        options.set_argument(f"--window-size={win_w},{win_h}")
         # 不再传 --disable-blink-features=AutomationControlled：
         # 实测（Chrome 158 + CDP 连接）navigator.webdriver 本就为 false，该参数只换来
         # Chrome 顶部「不受支持的命令行标记」提示条。需要时可经 browser.extra_args 加回。
@@ -982,6 +989,27 @@ class ProfileManager:
                 self.create_profile(ProfileCreate(**item))
             except Exception as exc:
                 self._log.warning(f"导入种子 Profile 失败: {item} ({exc})")
+
+
+def _window_size() -> tuple[int, int]:
+    """默认窗口 1920×1080；屏幕工作区（已扣任务栏）放不下时收到工作区大小。
+
+    用 Windows 的 SPI_GETWORKAREA 取主屏工作区；非 Windows 或取不到就按 1920×1080。
+    """
+    width, height = 1920, 1080
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+            # SPI_GETWORKAREA = 0x0030：主显示器去掉任务栏后的可用区域
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                width = min(width, int(rect.right - rect.left))
+                height = min(height, int(rect.bottom - rect.top))
+        except Exception:
+            pass
+    return max(800, width), max(600, height)
 
 
 def _kill_process_tree(pid: int) -> None:
