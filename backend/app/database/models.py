@@ -82,6 +82,8 @@ class TaskRecord(Base):
     #: 触发来源：计划 ID 与名称快照（手动提交为空）
     schedule_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     schedule_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: 计划目标的账号标签（同一浏览器多账号时用于区分，如店铺名）
+    target_label: Mapped[str] = mapped_column(String(128), default="", nullable=False)
 
     __table_args__ = (Index("ix_tasks_created_at", "created_at"),)
 
@@ -109,7 +111,10 @@ class ScheduleRecord(Base):
     name: Mapped[str] = mapped_column(String(128), default="", nullable=False)
     workflow_id: Mapped[str] = mapped_column(String(128), nullable=False)
     #: 执行目标：JSON 数组 [{"profile_id": "acc_a", "params": {...可选覆盖}}]
+    #: 同一 profile_id 可出现多次，用 account_param 指定的参数值区分账号
     targets: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    #: 账号字段名（如 shop）：同一浏览器多账号时区分用；空表示一个浏览器一条目标
+    account_param: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     params: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     #: interval（每 N 分钟）或 daily（每天 HH:MM）——历史字段，展示与兼容用
     schedule_type: Mapped[str] = mapped_column(String(16), default="interval", nullable=False)

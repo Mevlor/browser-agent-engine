@@ -24,6 +24,9 @@ class ScheduleCreateRequest(BaseModel):
     workflow_id: str = Field(..., description="Workflow ID")
     targets: list[ScheduleTarget] = Field(..., min_length=1, description="执行账号列表")
     params: dict[str, Any] = Field(default_factory=dict, description="所有账号共用的参数")
+    account_param: str = Field(
+        default="", description="账号字段（如 shop）：同一浏览器多账号时用它区分；空表示一个浏览器一条目标"
+    )
     #: 编辑器模式：minutely/hourly/daily/weekly/monthly/cron（只影响回显）
     mode: str | None = None
     #: cron 表达式（5 字段：分 时 日 月 周），优先于旧的 interval/daily 字段
@@ -39,6 +42,7 @@ class ScheduleUpdateRequest(BaseModel):
     workflow_id: str | None = None
     targets: list[ScheduleTarget] | None = None
     params: dict[str, Any] | None = None
+    account_param: str | None = None
     mode: str | None = None
     cron: str | None = None
     schedule_type: str | None = None

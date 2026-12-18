@@ -71,8 +71,11 @@ class ScheduleRunner:
         errors: list[str] = []
         deferred = False
 
+        account_param = str(schedule.get("account_param") or "").strip()
         for target in schedule.get("targets") or []:
             params = {**shared, **(target.get("params") or {})}
+            # 同一浏览器多账号时，把账号字段的值带进任务，任务中心用来区分行
+            label = str(params.get(account_param) or "") if account_param else ""
             try:
                 task = self._submit(
                     target["profile_id"],
@@ -81,6 +84,7 @@ class ScheduleRunner:
                     batch_id=batch_id,
                     schedule_id=schedule["id"],
                     schedule_name=schedule.get("name") or "",
+                    target_label=label,
                 )
             except (SchedulerPaused, SchedulerDegraded, SchedulerNotRunning) as exc:
                 deferred = True

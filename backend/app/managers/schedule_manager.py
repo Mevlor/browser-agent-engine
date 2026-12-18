@@ -63,6 +63,7 @@ def _to_dict(record: ScheduleRecord) -> dict[str, Any]:
         "workflow_id": record.workflow_id,
         "targets": targets,
         "profile_ids": [target["profile_id"] for target in targets],
+        "account_param": getattr(record, "account_param", "") or "",
         "params": json.loads(record.params or "{}"),
         "mode": record.mode,
         "cron": record.cron,
@@ -167,19 +168,21 @@ class ScheduleManager:
             raise ScheduleInvalid("targets 不能为空：至少选择一个执行账号")
 
         targets: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        seen: set[tuple[str, str]] = set()
         for item in raw:
             if not isinstance(item, dict):
                 raise ScheduleInvalid("targets 的每一项必须是对象")
             profile_id = str(item.get("profile_id") or "").strip()
             if not profile_id:
                 raise ScheduleInvalid("targets 里的 profile_id 不能为空")
-            if profile_id in seen:
-                raise ScheduleInvalid(f"账号重复: {profile_id}")
-            seen.add(profile_id)
             override = item.get("params") or {}
             if not isinstance(override, dict):
                 raise ScheduleInvalid(f"{profile_id} 的 params 覆盖必须是对象")
+            # 同一浏览器允许多个目标（靠账号字段区分），但「浏览器 + 参数」完全相同视为重复
+            signature = (profile_id, json.dumps(override, ensure_ascii=False, sort_keys=True))
+            if signature in seen:
+                raise ScheduleInvalid(f"执行目标重复: {profile_id}（同一浏览器且参数完全相同）")
+            seen.add(signature)
             target: dict[str, Any] = {"profile_id": profile_id}
             if override:
                 target["params"] = override
@@ -207,6 +210,7 @@ class ScheduleManager:
             workflow_id=str(payload["workflow_id"]).strip(),
             targets=json.dumps(targets, ensure_ascii=False),
             params=json.dumps(payload.get("params") or {}, ensure_ascii=False),
+            account_param=str(payload.get("account_param") or "").strip(),
             mode=mode,
             cron=cron,
             enabled=bool(payload.get("enabled", True)),
@@ -257,6 +261,8 @@ class ScheduleManager:
                 record.targets = json.dumps(self._normalize_targets(patch), ensure_ascii=False)
             if patch.get("params") is not None:
                 record.params = json.dumps(patch["params"], ensure_ascii=False)
+            if patch.get("account_param") is not None:
+                record.account_param = str(patch.get("account_param") or "").strip()
             if patch.get("enabled") is not None:
                 record.enabled = bool(patch["enabled"])
             frequency_changed = cron != record.cron

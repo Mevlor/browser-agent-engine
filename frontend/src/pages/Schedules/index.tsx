@@ -24,7 +24,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
-import ProfileCheckList from '../../components/ProfileCheckList';
 import SearchBox from '../../components/SearchBox';
 import { usePolling } from '../../hooks/usePolling';
 import type { ParamSpec, Profile, ScheduleInfo, WorkflowInfo } from '../../types';
@@ -32,10 +31,21 @@ import { formatTime } from '../../utils/format';
 
 type Mode = 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
 
+/** 执行目标行：同一浏览器可多行，用 account_param 的取值区分账号 */
+interface TargetRow {
+  key: string;
+  profile_id?: string;
+  account?: string;
+}
+
+let targetRowSeq = 0;
+const newRowKey = () => `row_${++targetRowSeq}`;
+const ACCOUNT_PARAM_GUESS = ['shop', 'shop_id', 'shop_name', 'store', 'account', '账号', '店铺'];
+
 interface FormValues {
   name?: string;
   workflow_id: string;
-  profile_ids: string[];
+  account_param?: string;
   mode: Mode;
   minute_interval: number;
   hour_interval: number;
@@ -140,13 +150,48 @@ export default function Schedules() {
   const [pageSize, setPageSize] = useState(20);
   const [form] = Form.useForm<FormValues>();
   const [overrideForm] = Form.useForm();
-  // 账号级参数覆盖：profile_id -> 覆盖项；空对象表示只用公共参数
+  // 执行目标行（同一浏览器可多行）
+  const [targetRows, setTargetRows] = useState<TargetRow[]>([]);
+  const [targetError, setTargetError] = useState('');
+  // 每个目标行的参数覆盖：row.key -> 覆盖项（账号字段单独一列，不在这里）
   const [overrides, setOverrides] = useState<Record<string, Record<string, unknown>>>({});
   const [overrideTarget, setOverrideTarget] = useState<string | null>(null);
-  // 覆盖表单的字段来源：打开弹窗时按 Workflow 详情取，保证与 manifest 一致
-  const [overrideSpecs, setOverrideSpecs] = useState<Record<string, ParamSpec>>({});
+  // 当前 Workflow 的参数定义（账号字段下拉与覆盖弹窗共用）
+  const [workflowSpecs, setWorkflowSpecs] = useState<Record<string, ParamSpec>>({});
   const mode = Form.useWatch('mode', form) ?? 'daily';
   const selectedWorkflow = Form.useWatch('workflow_id', form);
+  const accountParam = (Form.useWatch('account_param', form) as string | undefined) ?? '';
+
+  // 换 Workflow 时拉一次参数定义；账号字段没选或已失效时按常见名字猜一个
+  useEffect(() => {
+    if (!selectedWorkflow) {
+      setWorkflowSpecs({});
+      return;
+    }
+    let cancelled = false;
+    api
+      .getWorkflow(selectedWorkflow)
+      .then((detail) => {
+        if (cancelled) return;
+        const specs = (detail.params ?? {}) as Record<string, ParamSpec>;
+        setWorkflowSpecs(specs);
+        const keys = Object.keys(specs);
+        const current = form.getFieldValue('account_param') as string | undefined;
+        if (!current || !keys.includes(current)) {
+          // 编辑旧计划且原来没设账号字段时不要自动猜，避免强要求补值
+          const guess =
+            editing && !editing.account_param
+              ? ''
+              : ACCOUNT_PARAM_GUESS.find((key) => keys.includes(key)) || '';
+          form.setFieldValue('account_param', guess || undefined);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedWorkflow, editing, form]);
   // 公共参数（用户填的 JSON）解析后用于提示「留空会继承什么」
   const publicParamsRaw = Form.useWatch('params', form) ?? '{}';
   const publicParams = useMemo(() => {
@@ -208,12 +253,34 @@ export default function Schedules() {
     );
   });
 
+  const updateRow = (key: string, patch: Partial<TargetRow>) => {
+    setTargetRows((prev) => prev.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+    setTargetError('');
+  };
+
+  const removeRow = (key: string) => {
+    setTargetRows((prev) => prev.filter((row) => row.key !== key));
+    setOverrides((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const addRow = () => {
+    setTargetRows((prev) => [
+      ...prev,
+      { key: newRowKey(), profile_id: prev[prev.length - 1]?.profile_id, account: '' },
+    ]);
+    setTargetError('');
+  };
+
   const openCreate = () => {
     setEditing(null);
     form.setFieldsValue({
       name: '',
       workflow_id: undefined as unknown as string,
-      profile_ids: [],
+      account_param: undefined,
       mode: 'daily',
       minute_interval: 1,
       hour_interval: 1,
@@ -227,15 +294,29 @@ export default function Schedules() {
     });
     setOverrides({});
     setOverrideTarget(null);
+    setTargetRows([{ key: newRowKey(), profile_id: undefined, account: '' }]);
+    setTargetError('');
     setModalOpen(true);
   };
 
   const openEdit = (record: ScheduleInfo) => {
     setEditing(record);
+    const accountKey = record.account_param || '';
+    const parsed = (record.targets.length ? record.targets : [{ profile_id: '', params: {} }]).map(
+      (target) => {
+        const params = { ...((target.params || {}) as Record<string, unknown>) };
+        const account = accountKey ? String(params[accountKey] ?? '') : '';
+        if (accountKey) delete params[accountKey];
+        return {
+          row: { key: newRowKey(), profile_id: target.profile_id || undefined, account },
+          params,
+        };
+      },
+    );
     form.setFieldsValue({
       name: record.name,
       workflow_id: record.workflow_id,
-      profile_ids: record.profile_ids,
+      account_param: accountKey || undefined,
       minute_interval: 1,
       hour_interval: 1,
       hour: 0,
@@ -246,45 +327,48 @@ export default function Schedules() {
       params: JSON.stringify(record.params, null, 2),
       enabled: record.enabled,
     });
+    setTargetRows(parsed.map((item) => item.row));
     setOverrides(
       Object.fromEntries(
-        record.targets.filter((target) => target.params && Object.keys(target.params).length > 0)
-          .map((target) => [target.profile_id, target.params as Record<string, unknown>]),
+        parsed
+          .filter((item) => Object.keys(item.params).length > 0)
+          .map((item) => [item.row.key, item.params]),
       ),
     );
+    setTargetError('');
     setOverrideTarget(null);
     setModalOpen(true);
   };
 
-  const workflowSpecs = (): Record<string, ParamSpec> => overrideSpecs;
-
-  const openOverride = async (profileId: string) => {
+  const openOverride = (rowKey: string) => {
     if (!selectedWorkflow) {
       message.warning('请先选择 Workflow —— 可覆盖的参数由它的 manifest 定义');
       return;
     }
-    try {
-      const detail = await api.getWorkflow(selectedWorkflow);
-      const specs = (detail.params ?? {}) as Record<string, ParamSpec>;
-      if (Object.keys(specs).length === 0) {
-        message.info('这个 Workflow 的 manifest 没有声明参数，无需覆盖');
-        return;
-      }
-      setOverrideSpecs(specs);
-      overrideForm.resetFields();
-      overrideForm.setFieldsValue({ ...(overrides[profileId] || {}) });
-      setOverrideTarget(profileId);
-    } catch (error) {
-      message.error(extractError(error));
+    if (Object.keys(workflowSpecs).length === 0) {
+      message.info('这个 Workflow 的 manifest 没有声明参数，无需覆盖');
+      return;
     }
+    overrideForm.resetFields();
+    overrideForm.setFieldsValue({ ...(overrides[rowKey] || {}) });
+    setOverrideTarget(rowKey);
+  };
+
+  const rowLabel = (rowKey: string | null) => {
+    if (!rowKey) return '';
+    const row = targetRows.find((item) => item.key === rowKey);
+    if (!row) return '';
+    const profile = (row.profile_id && (profileName(row.profile_id) || row.profile_id)) || '未选浏览器';
+    return row.account ? `${profile} · ${row.account}` : profile;
   };
 
   const saveOverride = () => {
     if (!overrideTarget) return;
-    const specs = workflowSpecs();
+    const specs = workflowSpecs;
     const values = overrideForm.getFieldsValue(true) as Record<string, unknown>;
     const cleaned: Record<string, unknown> = {};
     for (const [key, spec] of Object.entries(specs)) {
+      if (key === accountParam) continue; // 账号字段在目标行里填写
       const raw = values[key];
       if (raw === undefined || raw === null || raw === '') continue;
       if (spec.type === 'integer' || spec.type === 'number') {
@@ -325,15 +409,44 @@ export default function Schedules() {
       message.error('任务参数必须是合法 JSON');
       return;
     }
-    const targets = values.profile_ids.map((profileId) => {
-      const override = overrides[profileId];
-      return override && Object.keys(override).length > 0
-        ? { profile_id: profileId, params: override }
-        : { profile_id: profileId };
+    const accountKey = (values.account_param || '').trim();
+    if (targetRows.length === 0) {
+      setTargetError('至少添加一个执行账号');
+      return;
+    }
+    for (const row of targetRows) {
+      if (!row.profile_id) {
+        setTargetError('每一行都要选择浏览器');
+        return;
+      }
+      if (accountKey && !(row.account || '').trim()) {
+        setTargetError(`每一行都要填写账号字段 ${accountKey} 的值`);
+        return;
+      }
+    }
+    if (accountKey) {
+      const seenAccounts = new Set<string>();
+      for (const row of targetRows) {
+        const mark = `${row.profile_id} / ${(row.account || '').trim()}`;
+        if (seenAccounts.has(mark)) {
+          setTargetError(`同一浏览器下账号重复：${mark}`);
+          return;
+        }
+        seenAccounts.add(mark);
+      }
+    }
+    setTargetError('');
+    const targets = targetRows.map((row) => {
+      const rowParams: Record<string, unknown> = { ...(overrides[row.key] || {}) };
+      if (accountKey) rowParams[accountKey] = (row.account || '').trim();
+      return Object.keys(rowParams).length > 0
+        ? { profile_id: row.profile_id as string, params: rowParams }
+        : { profile_id: row.profile_id as string };
     });
     const payload = {
       name: values.name?.trim() || undefined,
       workflow_id: values.workflow_id,
+      account_param: accountKey || undefined,
       targets,
       params,
       mode: values.mode,
@@ -416,10 +529,19 @@ export default function Schedules() {
         <Space direction="vertical" size={2}>
           <Typography.Text>{workflowName(record.workflow_id) || record.workflow_id}</Typography.Text>
           <Space size={2} wrap>
-            {record.profile_ids.slice(0, 3).map((id) => (
-              <Tag key={id}>{profileName(id) || id}</Tag>
-            ))}
-            {record.profile_ids.length > 3 && <Tag>+{record.profile_ids.length - 3}</Tag>}
+            {record.targets.slice(0, 3).map((target, index) => {
+              const account =
+                record.account_param && target.params
+                  ? target.params[record.account_param as string]
+                  : undefined;
+              const base = profileName(target.profile_id) || target.profile_id;
+              return (
+                <Tag key={`${target.profile_id}-${index}`}>
+                  {account !== undefined ? `${base} · ${String(account)}` : base}
+                </Tag>
+              );
+            })}
+            {record.targets.length > 3 && <Tag>+{record.targets.length - 3}</Tag>}
           </Space>
         </Space>
       ),
@@ -597,23 +719,77 @@ export default function Schedules() {
             />
           </Form.Item>
           <Form.Item
-            name="profile_ids"
-            label="用哪些浏览器（账号）"
-            extra="一次展开逐个勾选；到点每个账号各提交一个任务，共用同一批次"
-            rules={[
-              {
-                validator: (_, value: string[] | undefined) =>
-                  value && value.length
-                    ? Promise.resolve()
-                    : Promise.reject(new Error('至少选择一个账号')),
-              },
-            ]}
+            name="account_param"
+            label="账号字段"
+            tooltip="同一浏览器里要跑多个账号时，用哪个参数区分它们（如 shop）；留空 = 每个浏览器一条目标"
+            extra="同一浏览器内的多个账号会排队串行执行"
           >
-            <ProfileCheckList
-              profiles={profiles}
-              overrides={overrides}
-              onEditParams={openOverride}
+            <Select
+              allowClear
+              placeholder="不区分（每个浏览器一条目标）"
+              options={Object.keys(workflowSpecs).map((key) => ({
+                value: key,
+                label: `${key}（${workflowSpecs[key].type}）${
+                  workflowSpecs[key].description ? ` · ${workflowSpecs[key].description}` : ''
+                }`,
+              }))}
             />
+          </Form.Item>
+          <Form.Item
+            label="执行账号"
+            required
+            validateStatus={targetError ? 'error' : undefined}
+            help={targetError || undefined}
+            extra="同一浏览器可加多行，用上面的账号字段区分；到点每个目标各提交一个任务，共用同一批次"
+          >
+            <div style={{ border: '1px solid #d9d9d9', borderRadius: 6, padding: 8 }}>
+              {targetRows.map((row) => {
+                const overrideCount = Object.keys(overrides[row.key] || {}).length;
+                return (
+                  <div
+                    key={row.key}
+                    style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}
+                  >
+                    <Select
+                      style={{ flex: 1, minWidth: 170 }}
+                      showSearch
+                      optionFilterProp="label"
+                      placeholder="选择浏览器"
+                      value={row.profile_id}
+                      options={profiles.map((item) => ({
+                        value: item.id,
+                        label: `${item.name || item.id}（${item.id}）${item.enabled ? '' : ' · 已停用'}`,
+                        disabled: !item.enabled,
+                      }))}
+                      onChange={(value) => updateRow(row.key, { profile_id: value })}
+                    />
+                    {accountParam && (
+                      <Input
+                        style={{ width: 180 }}
+                        placeholder={`${accountParam}，如 店铺A`}
+                        value={row.account}
+                        onChange={(event) => updateRow(row.key, { account: event.target.value })}
+                      />
+                    )}
+                    <Button size="small" type="link" onClick={() => openOverride(row.key)}>
+                      参数{overrideCount > 0 ? ` (${overrideCount})` : ''}
+                    </Button>
+                    <Button
+                      size="small"
+                      type="link"
+                      danger
+                      disabled={targetRows.length <= 1}
+                      onClick={() => removeRow(row.key)}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                );
+              })}
+              <Button type="dashed" size="small" onClick={addRow}>
+                + 添加账号
+              </Button>
+            </div>
           </Form.Item>
 
           <Form.Item name="mode" label="频率">
@@ -711,7 +887,9 @@ export default function Schedules() {
 
       <Modal
         title={
-          overrideTarget ? `${overrideTarget} · ${selectedWorkflow ?? ''} 的参数覆盖` : '参数覆盖'
+          overrideTarget
+            ? `${rowLabel(overrideTarget)} · ${selectedWorkflow ?? ''} 的参数覆盖`
+            : '参数覆盖'
         }
         open={overrideTarget !== null}
         onCancel={() => setOverrideTarget(null)}
@@ -727,7 +905,9 @@ export default function Schedules() {
           style={{ marginBottom: 12 }}
         />
         <Form form={overrideForm} layout="vertical" preserve={false}>
-          {Object.entries(workflowSpecs()).map(([key, spec]) => {
+          {Object.entries(workflowSpecs)
+            .filter(([key]) => key !== accountParam)
+            .map(([key, spec]) => {
             const inherited = publicParams[key];
             const hint =
               inherited === undefined || inherited === null || inherited === ''
@@ -749,8 +929,8 @@ export default function Schedules() {
               </Form.Item>
             );
           })}
-          {Object.keys(workflowSpecs()).length === 0 && (
-            <Typography.Text type="secondary">这个 Workflow 的 manifest 没有声明参数</Typography.Text>
+          {Object.keys(workflowSpecs).filter((key) => key !== accountParam).length === 0 && (
+            <Typography.Text type="secondary">这个 Workflow 没有可单独覆盖的参数</Typography.Text>
           )}
         </Form>
       </Modal>

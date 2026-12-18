@@ -841,6 +841,7 @@ class BrowserAgentEngine:
         batch_id: str | None = None,
         schedule_id: str | None = None,
         schedule_name: str | None = None,
+        target_label: str = "",
     ):
         return self.submit_task(
             profile_id=profile_id,
@@ -849,6 +850,7 @@ class BrowserAgentEngine:
             batch_id=batch_id,
             schedule_id=schedule_id,
             schedule_name=schedule_name,
+            target_label=target_label,
         )
 
     def list_schedules(self) -> list[dict[str, Any]]:
@@ -856,7 +858,10 @@ class BrowserAgentEngine:
 
     def create_schedule(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._check_schedule_targets(
-            str(payload.get("workflow_id") or ""), payload.get("targets"), payload.get("params")
+            str(payload.get("workflow_id") or ""),
+            payload.get("targets"),
+            payload.get("params"),
+            payload.get("account_param"),
         )
         return self.schedule_manager.create(payload)
 
@@ -872,15 +877,32 @@ class BrowserAgentEngine:
             workflow_id,
             patch.get("targets", current.get("targets")),
             patch.get("params", current.get("params")),
+            patch.get("account_param", current.get("account_param")),
         )
         return self.schedule_manager.update(schedule_id, patch)
 
     def _check_schedule_targets(
-        self, workflow_id: str, targets: Any, params: dict[str, Any] | None
+        self,
+        workflow_id: str,
+        targets: Any,
+        params: dict[str, Any] | None,
+        account_param: Any = None,
     ) -> None:
-        """计划落库前逐个账号做存在性与参数校验，错误指向具体账号。"""
+        """计划落库前逐个账号做存在性与参数校验，错误指向具体账号。
+
+        account_param 是「账号字段」（如 shop）：同一浏览器可配多个账号目标，
+        用该字段的取值区分；要求每个目标的生效参数里都有值且同浏览器下不重复。
+        """
         info = self.registry.get_workflow(workflow_id)
         shared = params or {}
+        account_key = str(account_param or "").strip()
+        if account_key:
+            spec = info.params.get(account_key)
+            if spec is None:
+                raise ScheduleInvalid(f"账号字段 {account_key} 不在 Workflow 参数定义中")
+            if spec.type not in ("string", "integer"):
+                raise ScheduleInvalid(f"账号字段 {account_key} 必须是字符串或整数类型")
+        seen_accounts: set[tuple[str, str]] = set()
         for target in targets or []:
             profile_id = str(target.get("profile_id") or "")
             profile = self.pm.get_profile(profile_id)
@@ -891,6 +913,16 @@ class BrowserAgentEngine:
                 self.registry.validate_params(info.id, merged, info.version)
             except Exception as exc:
                 raise ScheduleInvalid(f"账号 {profile_id} 的参数不合法: {exc}") from exc
+            if account_key:
+                value = str(merged.get(account_key) or "").strip()
+                if not value:
+                    raise ScheduleInvalid(f"账号 {profile_id} 缺少账号字段 {account_key} 的值")
+                key = (profile_id, value)
+                if key in seen_accounts:
+                    raise ScheduleInvalid(
+                        f"同一浏览器下账号重复: {profile_id} / {account_key}={value}"
+                    )
+                seen_accounts.add(key)
 
     def delete_schedule(self, schedule_id: str) -> bool:
         return self.schedule_manager.delete(schedule_id)
@@ -913,6 +945,7 @@ class BrowserAgentEngine:
         batch_id: str | None = None,
         schedule_id: str | None = None,
         schedule_name: str | None = None,
+        target_label: str = "",
     ) -> TaskInfo:
         return self._annotate_task(
             self.scheduler.submit(
@@ -925,6 +958,7 @@ class BrowserAgentEngine:
                 batch_id=batch_id,
                 schedule_id=schedule_id,
                 schedule_name=schedule_name,
+                target_label=target_label,
             )
         )
 

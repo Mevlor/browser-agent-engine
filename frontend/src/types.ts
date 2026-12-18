@@ -81,6 +81,8 @@ export interface Task {
   batch_id?: string | null;
   schedule_id?: string | null;
   schedule_name?: string | null;
+  /** 计划目标的账号标签（同一浏览器多账号时用于区分，如店铺名） */
+  target_label?: string;
 }
 
 /** 一次触发形成的批次（任务中心分组视图的一行） */
@@ -273,6 +275,8 @@ export interface ScheduleInfo {
   workflow_id: string;
   targets: ScheduleTarget[];
   profile_ids: string[];
+  /** 账号字段（如 shop）：同一浏览器多账号时用它区分；空 = 一个浏览器一条目标 */
+  account_param?: string;
   params: Record<string, unknown>;
   mode: 'minutely' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'cron';
   cron: string;

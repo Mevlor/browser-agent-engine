@@ -70,6 +70,8 @@ class TaskInfo(BaseModel):
     batch_id: str | None = None
     schedule_id: str | None = None
     schedule_name: str | None = None
+    #: 计划目标的账号标签（同一浏览器多账号时显示，如店铺名）
+    target_label: str = ""
 
     @property
     def is_terminal(self) -> bool:

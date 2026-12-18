@@ -203,6 +203,7 @@ class TaskScheduler:
         batch_id: str | None = None,
         schedule_id: str | None = None,
         schedule_name: str | None = None,
+        target_label: str = "",
     ) -> TaskInfo:
         with self._lock:
             if not self._started or self._stopping:
@@ -252,6 +253,7 @@ class TaskScheduler:
             batch_id=batch_id,
             schedule_id=schedule_id,
             schedule_name=schedule_name,
+            target_label=target_label,
         )
         self._enqueue(task.id, profile.id)
         return self._tm.get_task(task.id)

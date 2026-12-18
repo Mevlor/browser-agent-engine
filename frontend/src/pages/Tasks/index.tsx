@@ -337,8 +337,13 @@ export default function Tasks() {
     {
       title: 'Profile',
       dataIndex: 'profile_id',
-      width: 170,
-      render: (_, record) => <NameId name={record.profile_name} id={record.profile_id} />,
+      width: 190,
+      render: (_, record) => (
+        <Space size={4}>
+          <NameId name={record.profile_name} id={record.profile_id} />
+          {record.target_label && <Tag color="geekblue">{record.target_label}</Tag>}
+        </Space>
+      ),
     },
     {
       title: '状态',
@@ -394,8 +399,13 @@ export default function Tasks() {
     {
       title: '账号',
       dataIndex: 'profile_id',
-      width: 170,
-      render: (_, record) => <NameId name={record.profile_name} id={record.profile_id} />,
+      width: 190,
+      render: (_, record) => (
+        <Space size={4}>
+          <NameId name={record.profile_name} id={record.profile_id} />
+          {record.target_label && <Tag color="geekblue">{record.target_label}</Tag>}
+        </Space>
+      ),
     },
     {
       title: '状态',

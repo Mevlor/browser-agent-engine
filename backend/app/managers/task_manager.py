@@ -55,6 +55,7 @@ class TaskManager:
         batch_id: str | None = None,
         schedule_id: str | None = None,
         schedule_name: str | None = None,
+        target_label: str = "",
     ) -> TaskInfo:
         task_id = f"task_{uuid.uuid4().hex[:12]}"
         record = TaskRecord(
@@ -70,6 +71,7 @@ class TaskManager:
             batch_id=batch_id,
             schedule_id=schedule_id,
             schedule_name=schedule_name,
+            target_label=target_label or "",
         )
         with self.db.session() as session:
             session.add(record)
@@ -557,6 +559,7 @@ class TaskManager:
             batch_id=record.batch_id,
             schedule_id=record.schedule_id,
             schedule_name=record.schedule_name,
+            target_label=getattr(record, "target_label", "") or "",
         )
 
 

@@ -212,7 +212,10 @@ export default function TaskDetailDrawer({ taskId, open, onClose, onChanged }: P
                       />
                     </Descriptions.Item>
                     <Descriptions.Item label="Profile">
-                      <NameId name={task.profile_name} id={task.profile_id} />
+                      <Space size={4}>
+                        <NameId name={task.profile_name} id={task.profile_id} />
+                        {task.target_label && <Tag color="geekblue">{task.target_label}</Tag>}
+                      </Space>
                     </Descriptions.Item>
                     <Descriptions.Item label="执行次数">{task.attempts}</Descriptions.Item>
                     <Descriptions.Item label="超时设置">

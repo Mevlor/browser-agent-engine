@@ -63,6 +63,10 @@ class Database:
                 conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_tasks_schedule_id ON tasks(schedule_id)")
             if columns and "schedule_name" not in columns:
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN schedule_name VARCHAR(128)")
+            if columns and "target_label" not in columns:
+                conn.exec_driver_sql(
+                    "ALTER TABLE tasks ADD COLUMN target_label VARCHAR(128) NOT NULL DEFAULT ''"
+                )
 
             # schedules：升级为 cron 驱动（mode + cron），旧数据回填
             sched_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(schedules)")}
@@ -70,6 +74,10 @@ class Database:
                 conn.exec_driver_sql("ALTER TABLE schedules ADD COLUMN cron TEXT NOT NULL DEFAULT ''")
             if sched_cols and "mode" not in sched_cols:
                 conn.exec_driver_sql("ALTER TABLE schedules ADD COLUMN mode TEXT NOT NULL DEFAULT 'daily'")
+            if sched_cols and "account_param" not in sched_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE schedules ADD COLUMN account_param VARCHAR(64) NOT NULL DEFAULT ''"
+                )
             if sched_cols:
                 conn.exec_driver_sql(
                     "UPDATE schedules SET cron = '*/' || interval_minutes || ' * * * *', "
@@ -90,11 +98,12 @@ class Database:
                 conn.exec_driver_sql(
                     "INSERT INTO schedules (id, name, workflow_id, targets, params, "
                     "schedule_type, interval_minutes, time_of_day, mode, cron, enabled, "
-                    "next_run_at, last_run_at, last_task_id, last_error, created_at, updated_at) "
+                    "account_param, next_run_at, last_run_at, last_task_id, last_error, "
+                    "created_at, updated_at) "
                     "SELECT id, name, workflow_id, "
                     "'[{\"profile_id\":\"' || profile_id || '\"}]', "
                     "params, schedule_type, interval_minutes, time_of_day, mode, cron, enabled, "
-                    "next_run_at, last_run_at, last_task_id, last_error, created_at, updated_at "
+                    "'', next_run_at, last_run_at, last_task_id, last_error, created_at, updated_at "
                     "FROM schedules_old"
                 )
                 conn.exec_driver_sql("DROP TABLE schedules_old")
