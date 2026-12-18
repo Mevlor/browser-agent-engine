@@ -33,6 +33,18 @@ def metrics(
     return {"success": True, **data}
 
 
+@router.get("/overview")
+def overview(
+    days: int = 14,
+    ranking_limit: int = 10,
+    engine: BrowserAgentEngine = Depends(get_engine),
+) -> dict:
+    """总览：累计执行次数/运行时长、近 N 天每日趋势、Workflow 执行排行。"""
+    if days < 1 or days > 90:
+        raise ValueError("days 必须在 1-90 之间")
+    return {"success": True, **engine.get_overview(days=days, ranking_limit=ranking_limit)}
+
+
 @router.get("/settings")
 def get_settings(engine: BrowserAgentEngine = Depends(get_engine)) -> dict:
     return {"success": True, "settings": engine.get_settings()}

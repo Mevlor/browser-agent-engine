@@ -1,25 +1,6 @@
 import axios, { AxiosError } from 'axios';
 
-import type {
-  AppSettings,
-  Artifact,
-  CredentialImportPreview,
-  CredentialMeta,
-  LibModuleMeta,
-  Metrics,
-  Profile,
-  ScheduleInfo,
-  ScheduleTarget,
-  SystemStatus,
-  Task,
-  TaskBatch,
-  TaskLog,
-  TaskResult,
-  TaskStatus,
-  UpdateSettingsResult,
-  WorkflowDetail,
-  WorkflowInfo,
-} from '../types';
+import type { AppSettings, Artifact, CredentialImportPreview, CredentialMeta, LibModuleMeta, Metrics, Overview, Profile, ScheduleInfo, ScheduleTarget, SystemStatus, Task, TaskBatch, TaskLog, TaskResult, TaskStatus, UpdateSettingsResult, WorkflowDetail, WorkflowInfo } from '../types';
 
 const http = axios.create({ baseURL: '/api', timeout: 30000 });
 
@@ -87,6 +68,7 @@ export const api = {
     }
   },
   metrics: async (days = 7): Promise<Metrics> => (await http.get('/system/metrics', { params: { days } })).data,
+  overview: async (days = 14): Promise<Overview> => (await http.get('/system/overview', { params: { days } })).data,
   getSettings: async (): Promise<AppSettings> => (await http.get('/system/settings')).data.settings,
   updateSettings: async (payload: Record<string, unknown>): Promise<UpdateSettingsResult> =>
     (await http.put('/system/settings', payload)).data,

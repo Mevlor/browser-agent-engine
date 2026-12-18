@@ -5,52 +5,21 @@ import { Link } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
 import { NameId } from '../../components/NameId';
-import { TaskStatusTag } from '../../components/StatusTag';
 import { usePolling } from '../../hooks/usePolling';
-import type { Metrics, WorkflowMetrics, SystemStatus, Task, TaskStatus } from '../../types';
-import { formatDuration, formatTime } from '../../utils/format';
-import { errorTypeLabel, taskStatusLabel } from '../../utils/labels';
+import type { Overview, OverviewRanking, SystemStatus, TaskStatus } from '../../types';
+import { formatLongDuration, formatTime } from '../../utils/format';
+import { taskStatusLabel } from '../../utils/labels';
 
 const TASK_STATUS_ORDER = ['RUNNING', 'QUEUED', 'PENDING', 'SUCCESS', 'FAILED', 'CANCELLED', 'TIMEOUT'] as const;
 
-const columns: ColumnsType<Task> = [
+const rankingColumns: ColumnsType<OverviewRanking> = [
   {
-    title: '任务',
-    dataIndex: 'id',
-    render: (id: string) => <Link to={`/tasks?task=${id}`}>{id}</Link>,
+    title: '排名',
+    width: 60,
+    render: (_, __, index) => (
+      <Typography.Text type={index < 3 ? undefined : 'secondary'}>{index + 1}</Typography.Text>
+    ),
   },
-  {
-    title: 'Workflow',
-    dataIndex: 'workflow_id',
-    render: (_, record) => <NameId name={record.workflow_name} id={record.workflow_id} />,
-  },
-  {
-    title: 'Profile',
-    dataIndex: 'profile_id',
-    width: 170,
-    render: (_, record) => <NameId name={record.profile_name} id={record.profile_id} />,
-  },
-  {
-    title: '状态',
-    dataIndex: 'status',
-    width: 110,
-    render: (status) => <TaskStatusTag status={status} />,
-  },
-  {
-    title: '耗时',
-    dataIndex: 'duration_seconds',
-    width: 90,
-    render: (value: number | null) => formatDuration(value),
-  },
-  {
-    title: '创建时间',
-    dataIndex: 'created_at',
-    width: 130,
-    render: (value: string | null) => formatTime(value),
-  },
-];
-
-const metricColumns: ColumnsType<WorkflowMetrics> = [
   {
     title: 'Workflow',
     dataIndex: 'workflow_id',
@@ -61,7 +30,7 @@ const metricColumns: ColumnsType<WorkflowMetrics> = [
       </Space>
     ),
   },
-  { title: '任务', dataIndex: 'total', width: 70 },
+  { title: '执行次数', dataIndex: 'total', width: 90 },
   {
     title: '成功率',
     dataIndex: 'success_rate',
@@ -69,42 +38,93 @@ const metricColumns: ColumnsType<WorkflowMetrics> = [
     render: (value: number | null) => (value === null ? '-' : `${(value * 100).toFixed(0)}%`),
   },
   {
-    title: 'P50 耗时',
-    dataIndex: 'p50_seconds',
-    width: 90,
-    render: (value: number | null) => (value === null ? '-' : `${value}s`),
+    title: '累计耗时',
+    dataIndex: 'runtime_seconds',
+    width: 110,
+    render: (value: number) => formatLongDuration(value),
   },
   {
-    title: 'P95 耗时',
-    dataIndex: 'p95_seconds',
-    width: 90,
-    render: (value: number | null) => (value === null ? '-' : `${value}s`),
+    title: '平均耗时',
+    dataIndex: 'avg_seconds',
+    width: 100,
+    render: (value: number | null) => formatLongDuration(value),
   },
 ];
 
+/** 极简柱状图（不引图表库）：14 天趋势用，hover 有 title 提示。 */
+function BarChart({
+  bars,
+  color,
+  unit = '',
+}: {
+  bars: { label: string; value: number; tip: string }[];
+  color: string;
+  unit?: string;
+}) {
+  const max = Math.max(1, ...bars.map((item) => item.value));
+  const width = 560;
+  const height = 190;
+  const padTop = 16;
+  const padBottom = 24;
+  const padX = 6;
+  const slot = (width - padX * 2) / Math.max(1, bars.length);
+  const barWidth = Math.min(30, slot * 0.62);
+  const plotHeight = height - padTop - padBottom;
+
+  return (
+    <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 190 }} role="img">
+      <line x1={padX} y1={height - padBottom} x2={width - padX} y2={height - padBottom} stroke="#f0f0f0" />
+      {bars.map((item, index) => {
+        const barHeight = (item.value / max) * plotHeight;
+        const x = padX + index * slot + (slot - barWidth) / 2;
+        const y = height - padBottom - barHeight;
+        return (
+          <g key={item.label}>
+            <rect
+              x={x}
+              y={barHeight > 0 ? y : height - padBottom - 1}
+              width={barWidth}
+              height={Math.max(barHeight, item.value > 0 ? 2 : 0)}
+              rx={3}
+              fill={color}
+              opacity={item.value > 0 ? 0.9 : 0.15}
+            >
+              <title>{item.tip}</title>
+            </rect>
+            {(index === 0 || index === bars.length - 1 || index % 3 === 0) && (
+              <text x={x + barWidth / 2} y={height - 8} textAnchor="middle" fontSize={10} fill="#999">
+                {item.label}
+              </text>
+            )}
+          </g>
+        );
+      })}
+      <text x={padX} y={11} fontSize={10} fill="#999">
+        峰值 {max}
+        {unit}
+      </text>
+    </svg>
+  );
+}
+
 export default function Dashboard() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
-  const [metrics, setMetrics] = useState<Metrics | null>(null);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [overview, setOverview] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   usePolling(async () => {
     try {
-      const [systemStatus, recent, metricData] = await Promise.all([
-        api.systemStatus(),
-        api.listTasks({ limit: 6 }),
-        api.metrics(7),
-      ]);
+      const [systemStatus, overviewData] = await Promise.all([api.systemStatus(), api.overview(14)]);
       setStatus(systemStatus);
-      setTasks(recent.items);
-      setMetrics(metricData);
+      setOverview(overviewData);
       setError(null);
     } catch (exc) {
       setError(extractError(exc));
     }
-  }, 3000);
+  }, 5000);
 
   const taskCounts = status?.tasks;
+  const totals = overview?.totals;
   const cards = [
     { title: 'Profile 总数', value: status?.profiles.total ?? 0 },
     { title: '运行中浏览器', value: status?.profiles.running ?? 0 },
@@ -112,7 +132,21 @@ export default function Dashboard() {
     { title: '排队任务', value: (taskCounts?.QUEUED ?? 0) + (taskCounts?.PENDING ?? 0) },
     { title: 'Workflow 总数', value: status?.workflows.total ?? 0 },
     { title: '成功 / 失败', value: `${taskCounts?.SUCCESS ?? 0} / ${taskCounts?.FAILED ?? 0}` },
+    { title: '累计执行次数', value: totals?.tasks ?? 0 },
+    { title: '累计运行时间', value: formatLongDuration(totals?.runtime_seconds ?? 0) },
   ];
+
+  const daily = overview?.daily ?? [];
+  const countBars = daily.map((item) => ({
+    label: item.date.slice(5),
+    value: item.tasks,
+    tip: `${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}）`,
+  }));
+  const runtimeBars = daily.map((item) => ({
+    label: item.date.slice(5),
+    value: Math.round((item.runtime_seconds / 60) * 10) / 10,
+    tip: `${item.date}：运行 ${formatLongDuration(item.runtime_seconds)}`,
+  }));
 
   const errorProfiles = status?.profiles.items.filter((item) => item.status === 'ERROR') ?? [];
 
@@ -140,12 +174,25 @@ export default function Dashboard() {
 
       <Row gutter={[16, 16]}>
         {cards.map((item) => (
-          <Col key={item.title} xs={12} md={8} xl={4}>
+          <Col key={item.title} xs={12} md={8} xl={6} xxl={3}>
             <Card size="small" bordered={false}>
               <Statistic title={item.title} value={item.value} valueStyle={{ fontSize: 24 }} />
             </Card>
           </Col>
         ))}
+      </Row>
+
+      <Row gutter={[16, 16]}>
+        <Col xs={24} lg={12}>
+          <Card size="small" title={`近 ${overview?.window_days ?? 14} 天执行次数`} bordered={false}>
+            <BarChart bars={countBars} color="#1677ff" unit=" 次" />
+          </Card>
+        </Col>
+        <Col xs={24} lg={12}>
+          <Card size="small" title={`近 ${overview?.window_days ?? 14} 天运行时长`} bordered={false}>
+            <BarChart bars={runtimeBars} color="#52c41a" unit=" 分钟" />
+          </Card>
+        </Col>
       </Row>
 
       <Row gutter={[16, 16]}>
@@ -190,57 +237,21 @@ export default function Dashboard() {
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 运行中任务 {status?.scheduler.running.length ?? 0} 个 · 排队 Profile{' '}
                 {Object.keys(status?.scheduler.queued ?? {}).length} 个 · 运行时长{' '}
-                {status?.uptime_seconds ? `${Math.round(status.uptime_seconds)}s` : '-'}
+                {status?.uptime_seconds ? formatLongDuration(status.uptime_seconds) : '-'}
               </Typography.Text>
             </div>
           </Card>
         </Col>
       </Row>
 
-      <Card
-        size="small"
-        title={`运行指标（近 ${metrics?.window_days ?? 7} 天）`}
-        bordered={false}
-        extra={
-          metrics && metrics.errors.length > 0 ? (
-            <Space size={4} wrap>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                失败 Top:
-              </Typography.Text>
-              {metrics.errors.map((item) => (
-                <Tag key={item.error_type} color="red" title={item.error_type}>
-                  {errorTypeLabel(item.error_type)} {item.count}
-                </Tag>
-              ))}
-            </Space>
-          ) : null
-        }
-        styles={{ body: { padding: 0 } }}
-      >
+      <Card size="small" title="任务排行" bordered={false} styles={{ body: { padding: 0 } }}>
         <Table
           rowKey="workflow_id"
           size="small"
-          columns={metricColumns}
-          dataSource={metrics?.workflows ?? []}
+          columns={rankingColumns}
+          dataSource={overview?.ranking ?? []}
           pagination={false}
-          locale={{ emptyText: '近 7 天暂无任务' }}
-        />
-      </Card>
-
-      <Card
-        size="small"
-        title="最近任务"
-        bordered={false}
-        extra={<Link to="/tasks">全部任务</Link>}
-        styles={{ body: { padding: 0 } }}
-      >
-        <Table
-          rowKey="id"
-          size="small"
-          columns={columns}
-          dataSource={tasks}
-          pagination={false}
-          locale={{ emptyText: '暂无任务' }}
+          locale={{ emptyText: '暂无任务记录' }}
         />
       </Card>
     </Space>

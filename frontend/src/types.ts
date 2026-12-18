@@ -223,6 +223,34 @@ export interface WorkflowMetrics {
   avg_seconds: number | null;
 }
 
+export interface OverviewDaily {
+  date: string;
+  tasks: number;
+  success: number;
+  failed: number;
+  runtime_seconds: number;
+}
+
+export interface OverviewRanking {
+  workflow_id: string;
+  workflow_name: string;
+  exists: boolean;
+  total: number;
+  success: number;
+  finished: number;
+  success_rate: number | null;
+  runtime_seconds: number;
+  avg_seconds: number | null;
+}
+
+export interface Overview {
+  generated_at: string;
+  window_days: number;
+  totals: { tasks: number; runtime_seconds: number; success: number; failed: number };
+  daily: OverviewDaily[];
+  ranking: OverviewRanking[];
+}
+
 export interface Metrics {
   window_days: number;
   generated_at: string;

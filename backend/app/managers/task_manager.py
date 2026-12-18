@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from ..database.database import Database
 from ..database.models import TaskLogRecord, TaskRecord, utcnow
@@ -305,6 +305,114 @@ class TaskManager:
                 {"error_type": key, "count": value}
                 for key, value in sorted(errors.items(), key=lambda kv: -kv[1])[: max(1, int(top_errors))]
             ],
+        }
+
+    def overview(self, days: int = 14, ranking_limit: int = 10) -> dict[str, Any]:
+        """总览统计：累计执行次数/运行时长、近 N 天趋势、Workflow 执行排行。"""
+        days = max(1, min(int(days), 90))
+        ranking_limit = max(1, min(int(ranking_limit), 50))
+        # 运行时长 = finished - started（仅两端都有值且不为负）
+        seconds_expr = case(
+            (
+                and_(
+                    TaskRecord.started_at.is_not(None),
+                    TaskRecord.finished_at.is_not(None),
+                    TaskRecord.finished_at >= TaskRecord.started_at,
+                ),
+                (func.julianday(TaskRecord.finished_at) - func.julianday(TaskRecord.started_at))
+                * 86400.0,
+            ),
+            else_=0.0,
+        )
+        success_expr = case((TaskRecord.status == "SUCCESS", 1), else_=0)
+        failed_expr = case((TaskRecord.status.in_(("FAILED", "TIMEOUT")), 1), else_=0)
+        terminal_expr = case(
+            (
+                TaskRecord.status.in_(("SUCCESS", "FAILED", "TIMEOUT", "CANCELLED")),
+                1,
+            ),
+            else_=0,
+        )
+
+        today = utcnow().date()
+        start_date = today - timedelta(days=days - 1)
+        since = datetime(start_date.year, start_date.month, start_date.day)
+
+        with self.db.session() as session:
+            total_row = session.execute(
+                select(
+                    func.count(),
+                    func.coalesce(func.sum(seconds_expr), 0.0),
+                    func.coalesce(func.sum(success_expr), 0),
+                    func.coalesce(func.sum(failed_expr), 0),
+                )
+            ).one()
+            day_rows = session.execute(
+                select(
+                    func.date(TaskRecord.created_at),
+                    func.count(),
+                    func.coalesce(func.sum(success_expr), 0),
+                    func.coalesce(func.sum(failed_expr), 0),
+                    func.coalesce(func.sum(seconds_expr), 0.0),
+                )
+                .where(TaskRecord.created_at >= since)
+                .group_by(func.date(TaskRecord.created_at))
+            ).all()
+            rank_rows = session.execute(
+                select(
+                    TaskRecord.workflow_id,
+                    func.count(),
+                    func.coalesce(func.sum(success_expr), 0),
+                    func.coalesce(func.sum(terminal_expr), 0),
+                    func.coalesce(func.sum(seconds_expr), 0.0),
+                )
+                .group_by(TaskRecord.workflow_id)
+                .order_by(func.count().desc(), TaskRecord.workflow_id)
+                .limit(ranking_limit)
+            ).all()
+
+        by_day = {str(row[0]): row for row in day_rows}
+        daily: list[dict[str, Any]] = []
+        for offset in range(days):
+            day = start_date + timedelta(days=offset)
+            key = day.isoformat()
+            row = by_day.get(key)
+            daily.append(
+                {
+                    "date": key,
+                    "tasks": int(row[1]) if row else 0,
+                    "success": int(row[2]) if row else 0,
+                    "failed": int(row[3]) if row else 0,
+                    "runtime_seconds": round(float(row[4]), 1) if row else 0.0,
+                }
+            )
+
+        ranking: list[dict[str, Any]] = []
+        for workflow_id, total, success, terminal, seconds in rank_rows:
+            runtime = round(float(seconds or 0.0), 1)
+            ranking.append(
+                {
+                    "workflow_id": workflow_id,
+                    "total": int(total),
+                    "success": int(success),
+                    "finished": int(terminal),
+                    "success_rate": round(int(success) / int(terminal), 4) if terminal else None,
+                    "runtime_seconds": runtime,
+                    "avg_seconds": round(runtime / int(terminal), 2) if terminal else None,
+                }
+            )
+
+        return {
+            "generated_at": utcnow().isoformat(timespec="seconds"),
+            "window_days": days,
+            "totals": {
+                "tasks": int(total_row[0]),
+                "runtime_seconds": round(float(total_row[1] or 0.0), 1),
+                "success": int(total_row[2]),
+                "failed": int(total_row[3]),
+            },
+            "daily": daily,
+            "ranking": ranking,
         }
 
     def count_by_status(self) -> dict[str, int]:

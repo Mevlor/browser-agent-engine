@@ -1384,6 +1384,17 @@ class BrowserAgentEngine:
             item["workflow_name"] = names.get(item["workflow_id"], "")
         return data
 
+    def get_overview(self, days: int = 14, ranking_limit: int = 10) -> dict[str, Any]:
+        """总览页数据：累计指标、近 N 天趋势、Workflow 执行排行（带名称与是否存在）。"""
+        data = self.tm.overview(days=days, ranking_limit=ranking_limit)
+        names: dict[str, str] = {}
+        for info in self.registry.list_workflows(include_invalid=True):
+            names.setdefault(info.id, (info.name or "").strip())
+        for item in data["ranking"]:
+            item["exists"] = item["workflow_id"] in names
+            item["workflow_name"] = names.get(item["workflow_id"], "")
+        return data
+
     def runtime_server(self) -> dict[str, Any]:
         """实际监听地址。命令行 --host/--port 会覆盖配置文件，这里以运行时为准。"""
         host = os.environ.get("BA_RUNTIME_HOST") or self.settings.server.host
