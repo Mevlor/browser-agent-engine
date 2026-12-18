@@ -192,18 +192,21 @@ export default function Schedules() {
   }, [message]);
 
   const workflowName = (id: string) => workflows.find((item) => item.id === id)?.name || '';
+  const profileName = (id: string) => profiles.find((item) => item.id === id)?.name || '';
 
   const visibleSchedules = items.filter((item) => {
     const text = keyword.trim().toLowerCase();
     if (!text) return true;
     return (
-      item.name.toLowerCase().includes(text) ||
+      (item.name || '').toLowerCase().includes(text) ||
+      item.id.toLowerCase().includes(text) ||
       item.workflow_id.toLowerCase().includes(text) ||
       (workflowName(item.workflow_id) || '').toLowerCase().includes(text) ||
-      item.profile_ids.some((id) => id.toLowerCase().includes(text))
+      item.profile_ids.some(
+        (id) => id.toLowerCase().includes(text) || profileName(id).toLowerCase().includes(text),
+      )
     );
   });
-  const profileName = (id: string) => profiles.find((item) => item.id === id)?.name || '';
 
   const openCreate = () => {
     setEditing(null);
@@ -531,9 +534,19 @@ export default function Schedules() {
         bordered={false}
         title={`计划任务（${items.length}）`}
         extra={
-          <Button size="small" type="primary" onClick={openCreate}>
-            新建计划
-          </Button>
+          <Space size={8}>
+            <SearchBox
+              value={keyword}
+              onChange={(value) => {
+                setKeyword(value);
+                setPage(1);
+              }}
+              placeholder="搜索计划名 / Workflow / 账号"
+            />
+            <Button size="small" type="primary" onClick={openCreate}>
+              新建计划
+            </Button>
+          </Space>
         }
       >
         <Table
