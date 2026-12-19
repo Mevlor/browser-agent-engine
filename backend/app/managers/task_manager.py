@@ -309,7 +309,7 @@ class TaskManager:
 
     def overview(self, days: int = 14, ranking_limit: int = 10) -> dict[str, Any]:
         """总览统计：累计执行次数/运行时长、近 N 天趋势、Workflow 执行排行。"""
-        days = max(1, min(int(days), 400))
+        days = max(1, min(int(days), 800))
         ranking_limit = max(1, min(int(ranking_limit), 50))
         # 运行时长 = finished - started（仅两端都有值且不为负）
         seconds_expr = case(

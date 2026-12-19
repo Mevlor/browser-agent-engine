@@ -85,8 +85,8 @@ pre {
 
 /* 总览热力图：只占左半边宽，超出横向滚动（滚动条常显）；窄屏铺满 */
 .heatmap-viewport {
-  width: 68%;
-  min-width: 240px;
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
   padding-bottom: 6px;
@@ -97,9 +97,6 @@ pre {
 .heatmap-viewport::-webkit-scrollbar-track { background: #f0f0f0; border-radius: 5px; }
 .heatmap-viewport::-webkit-scrollbar-thumb { background: #b8b8b8; border-radius: 5px; }
 .heatmap-viewport::-webkit-scrollbar-thumb:hover { background: #999; }
-@media (max-width: 1199px) {
-  .heatmap-viewport { width: 100%; }
-}
 
 /* 总览：8 张指标卡 4 列 × 2 行，放在热力图右侧并撑满同高 */
 .stat-grid {

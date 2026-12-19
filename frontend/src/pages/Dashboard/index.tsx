@@ -1,5 +1,6 @@
-import { Alert, Card, Col, Progress, Row, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Col, DatePicker, Progress, Row, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import dayjs from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -72,17 +73,24 @@ const rankingColumns: ColumnsType<OverviewRanking> = [
 ];
 
 /** 全年执行热力图（GitHub 贡献图样式，自绘 SVG，无图表库依赖）。每格 = 一天，颜色 = 当天执行次数。 */
-function YearHeatmap({ daily }: { daily: OverviewDaily[] }) {
+function YearHeatmap({
+  daily,
+  align = 'right',
+  resetKey = '',
+}: {
+  daily: OverviewDaily[];
+  align?: 'left' | 'right';
+  resetKey?: string;
+}) {
   const max = Math.max(1, ...daily.map((item) => item.tasks));
   const cell = 11;
   const gap = 3;
-  const leftPad = 30;
+  const leftPad = 2;
+  const labelWidth = 30;
   const topPad = 18;
   // 周一为每行第一格：偏移放在开头，空格不画
   const firstDate = daily[0]?.date;
-  const offset = firstDate
-    ? (new Date(`${firstDate}T00:00:00Z`).getUTCDay() + 6) % 7
-    : 0;
+  const offset = firstDate ? (new Date(`${firstDate}T00:00:00Z`).getUTCDay() + 6) % 7 : 0;
   const weeks = Math.ceil((daily.length + offset) / 7);
   const width = leftPad + weeks * (cell + gap) + 4;
   const height = topPad + 7 * (cell + gap) + 4;
@@ -94,58 +102,63 @@ function YearHeatmap({ daily }: { daily: OverviewDaily[] }) {
   });
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // 默认滚到最右（最近日期）；切换周期 / 天数变化时同样对齐到最新
+  // 近一年默认滚到最右（最近日期）；按年查看默认停在最左（1 月）
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [daily.length]);
+    if (el) el.scrollLeft = align === 'right' ? el.scrollWidth : 0;
+  }, [daily.length, align, resetKey]);
 
   return (
     <>
-      <div ref={scrollRef} className="heatmap-viewport">
-        <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" style={{ display: 'block' }}>
-          {months.map((month, index) => (
-            <text
-              key={`${month.label}-${month.col}`}
-              x={leftPad + month.col * (cell + gap)}
-              y={12}
-              fontSize={10}
-              fill="#8c8c8c"
-            >
-              {index === 0 || month.col - months[index - 1].col >= 2 ? month.label : ''}
-            </text>
-          ))}
+      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
+        {/* 星期标签固定在左侧，不随热力图横向滚动 */}
+        <svg
+          width={labelWidth}
+          height={height}
+          viewBox={`0 0 ${labelWidth} ${height}`}
+          style={{ flexShrink: 0, display: 'block' }}
+          aria-hidden
+        >
           {[0, 2, 4, 6].map((row) => (
-            <text
-              key={row}
-              x={2}
-              y={topPad + row * (cell + gap) + cell - 1}
-              fontSize={10}
-              fill="#8c8c8c"
-            >
+            <text key={row} x={labelWidth - 4} y={topPad + row * (cell + gap) + cell - 1} fontSize={10} fill="#8c8c8c" textAnchor="end">
               {['周一', '', '周三', '', '周五', '', '周日'][row]}
             </text>
           ))}
-          {daily.map((item, index) => {
-            const position = index + offset;
-            const col = Math.floor(position / 7);
-            const row = position % 7;
-            const level = heatLevel(item.tasks, max);
-            return (
-              <rect
-                key={item.date}
-                x={leftPad + col * (cell + gap)}
-                y={topPad + row * (cell + gap)}
-                width={cell}
-                height={cell}
-                rx={2}
-                fill={HEATMAP_COLORS[level]}
-              >
-                <title>{`${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}） · 运行 ${formatLongDuration(item.runtime_seconds)}`}</title>
-              </rect>
-            );
-          })}
         </svg>
+        <div ref={scrollRef} className="heatmap-viewport">
+          <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" style={{ display: 'block' }}>
+            {months.map((month, index) => (
+              <text
+                key={`${month.label}-${month.col}`}
+                x={leftPad + month.col * (cell + gap)}
+                y={12}
+                fontSize={10}
+                fill="#8c8c8c"
+              >
+                {index === 0 || month.col - months[index - 1].col >= 2 ? month.label : ''}
+              </text>
+            ))}
+            {daily.map((item, index) => {
+              const position = index + offset;
+              const col = Math.floor(position / 7);
+              const row = position % 7;
+              const level = heatLevel(item.tasks, max);
+              return (
+                <rect
+                  key={item.date}
+                  x={leftPad + col * (cell + gap)}
+                  y={topPad + row * (cell + gap)}
+                  width={cell}
+                  height={cell}
+                  rx={2}
+                  fill={HEATMAP_COLORS[level]}
+                >
+                  <title>{`${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}） · 运行 ${formatLongDuration(item.runtime_seconds)}`}</title>
+                </rect>
+              );
+            })}
+          </svg>
+        </div>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
         <Typography.Text type="secondary" style={{ fontSize: 11 }}>
@@ -170,13 +183,15 @@ export default function Dashboard() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [schedules, setSchedules] = useState<ScheduleInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [heatDays, setHeatDays] = useState(365);
+  // 热力图：滚动近一年 / 按自然年（可选年份）
+  const [heatMode, setHeatMode] = useState<'recent' | 'year'>('recent');
+  const [heatYear, setHeatYear] = useState<number | null>(null);
 
   usePolling(async () => {
     try {
       const [systemStatus, overviewData, scheduleList] = await Promise.all([
         api.systemStatus(),
-        api.overview(365),
+        api.overview(730),
         api.listSchedules(),
       ]);
       setStatus(systemStatus);
@@ -201,7 +216,27 @@ export default function Dashboard() {
     { title: '累计运行时间', value: formatLongDuration(totals?.runtime_seconds ?? 0) },
   ];
 
-  const daily = (overview?.daily ?? []).slice(-heatDays);
+  const fullDaily = overview?.daily ?? [];
+  const byDate = new Map(fullDaily.map((item) => [item.date, item]));
+  // 可选年份：数据里覆盖到的自然年（含 1 月 1 日才认为这一年完整可选）
+  const availableYears = Array.from(
+    new Set(fullDaily.filter((item) => item.date.endsWith('-01-01')).map((item) => Number(item.date.slice(0, 4)))),
+  ).sort((a, b) => b - a);
+  const thisYear = new Date().getFullYear();
+  const selectedYear = heatYear && availableYears.includes(heatYear) ? heatYear : availableYears[0] ?? thisYear;
+  let daily: OverviewDaily[];
+  if (heatMode === 'year') {
+    daily = [];
+    const end = Date.UTC(selectedYear + 1, 0, 1);
+    for (let ts = Date.UTC(selectedYear, 0, 1); ts < end; ts += 86400000) {
+      const key = new Date(ts).toISOString().slice(0, 10);
+      daily.push(
+        byDate.get(key) ?? { date: key, tasks: 0, success: 0, failed: 0, runtime_seconds: 0 },
+      );
+    }
+  } else {
+    daily = fullDaily.slice(-365);
+  }
   const activeDays = daily.filter((item) => item.tasks > 0).length;
   const yearTotal = daily.reduce((sum, item) => sum + item.tasks, 0);
   const upcoming = schedules
@@ -254,19 +289,32 @@ export default function Dashboard() {
                 </Typography.Text>
                 <Segmented
                   size="small"
-                  value={heatDays}
-                  onChange={(value) => setHeatDays(Number(value))}
+                  value={heatMode}
+                  onChange={(value) => setHeatMode(value as 'recent' | 'year')}
                   options={[
-                    { label: '近一年', value: 365 },
-                    { label: '近半年', value: 180 },
-                    { label: '近 90 天', value: 90 },
-                    { label: '近 30 天', value: 30 },
+                    { label: '近一年', value: 'recent' },
+                    { label: '年', value: 'year' },
                   ]}
                 />
+                {heatMode === 'year' && (
+                  <DatePicker
+                    size="small"
+                    picker="year"
+                    allowClear={false}
+                    value={dayjs(String(selectedYear))}
+                    style={{ width: 92 }}
+                    disabledDate={(current) => !availableYears.includes(current.year())}
+                    onChange={(value) => value && setHeatYear(value.year())}
+                  />
+                )}
               </Space>
             }
           >
-            <YearHeatmap daily={daily} />
+            <YearHeatmap
+              daily={daily}
+              align={heatMode === 'recent' ? 'right' : 'left'}
+              resetKey={`${heatMode}-${selectedYear}`}
+            />
           </Card>
         </Col>
         <Col xs={24} xl={12}>
