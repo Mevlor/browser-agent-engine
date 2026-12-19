@@ -4,12 +4,14 @@ import {
   Button,
   Card,
   Col,
+  Descriptions,
   Form,
   Input,
   InputNumber,
   Row,
   Space,
   Switch,
+  Tag,
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
@@ -169,11 +171,40 @@ export default function Settings() {
   };
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+    <div style={{ width: '100%' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          marginBottom: 16,
+        }}
+      >
+        <div>
+          <Typography.Title level={4} style={{ margin: 0 }}>
+            系统设置
+          </Typography.Title>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            改完点右上角「保存修改」；标注需要重启的项会列出提示
+          </Typography.Text>
+        </div>
+        <Space>
+          <Button onClick={load} loading={loading}>
+            重新加载
+          </Button>
+          <Button type="primary" loading={saving} onClick={save}>
+            保存修改
+          </Button>
+        </Space>
+      </div>
+
       {lastResult && (
         <Alert
           type="success"
           showIcon
+          style={{ marginBottom: 16 }}
           message={`已生效：${lastResult.applied.map(settingLabel).join('、') || '无'}`}
           description={
             lastResult.requires_restart.length > 0
@@ -185,209 +216,249 @@ export default function Settings() {
         />
       )}
 
-      <Card
-        size="small"
-        bordered={false}
-        title="调度与浏览器"
-        loading={loading}
-        extra={
-          <Space>
-            <Button size="small" onClick={load}>
-              重置
-            </Button>
-            <Button size="small" type="primary" loading={saving} onClick={save}>
-              保存
-            </Button>
-          </Space>
-        }
-      >
-        <Form form={form} layout="vertical">
-          {settings?.runtime && (
-            <Alert
-              type={settings.runtime.source === 'cli' ? 'warning' : 'info'}
-              showIcon
-              style={{ marginBottom: 16 }}
-              message={`当前实际监听 ${settings.runtime.host}:${settings.runtime.port}`}
-              description={
-                settings.runtime.source === 'cli'
-                  ? `配置文件里是 ${settings.server.host}:${settings.server.port}，本次由命令行参数覆盖；改地址需重启服务。`
-                  : '与配置文件一致；修改监听地址需要重启服务。'
-              }
-            />
-          )}
-          <Row gutter={24}>
-            <Col span={8}>
-              <Form.Item
-                name="max_concurrent_profiles"
-                label="最大并发 Profile 数"
-                tooltip="同时运行的 Profile 数量上限，不是任务总数；存在运行中任务时无法修改"
-                rules={[{ required: true }]}
-              >
-                <InputNumber min={1} max={32} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item
-                name="default_timeout"
-                label="任务默认超时（秒）"
-                rules={[{ required: true }]}
-                tooltip="只对 Workflow 里没写 timeout 的任务生效；流程 manifest 自己声明的超时优先（例如登录类流程 1800 秒）"
-              >
-                <InputNumber min={1} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="retry_times" label="重试次数上限" tooltip="自动重试默认关闭，此处为上限">
-                <InputNumber min={0} max={10} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item
-                name="auto_retry"
-                label="失败自动重试"
-                valuePropName="checked"
-                tooltip="默认关闭：有副作用的 Workflow（下单、同步）重跑可能产生重复数据"
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="artifact_retention_days" label="产物保留天数" tooltip="下载文件、截图与任务日志，默认 30 天">
-                <InputNumber min={1} max={365} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item
-                name="keep_alive"
-                label="浏览器保活"
-                valuePropName="checked"
-                tooltip="开启后任务结束与引擎退出时保留浏览器进程"
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item
-                name="close_after_task"
-                label="任务结束关闭浏览器"
-                valuePropName="checked"
-                tooltip="任务跑完立即关闭该账号的浏览器，释放内存；登录态保存在账号目录，下次启动无需重登。人工启动的浏览器不会被自动关闭"
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item
-                name="headless"
-                label="无头模式"
-                valuePropName="checked"
-                tooltip="下次启动浏览器时生效"
-              >
-                <Switch />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="log_retention_days" label="日志保留天数" tooltip="重启服务后生效">
-                <InputNumber min={1} max={365} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="downloads" label="下载目录">
-                <Input placeholder="./downloads" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="screenshots" label="截图目录">
-                <Input placeholder="./screenshots" />
-              </Form.Item>
-            </Col>
-          </Row>
-        </Form>
-      </Card>
+      <Form form={form} layout="vertical">
+        <Row gutter={[16, 16]}>
+          <Col xs={24} xl={14}>
+            <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Card size="small" bordered={false} title="调度与重试" loading={loading}>
+                <Row gutter={16}>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="max_concurrent_profiles"
+                      label="最大并发 Profile 数"
+                      tooltip="同时运行的 Profile 数量上限，不是任务总数；存在运行中任务时无法修改"
+                      rules={[{ required: true }]}
+                    >
+                      <InputNumber min={1} max={32} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="default_timeout"
+                      label="任务默认超时（秒）"
+                      rules={[{ required: true }]}
+                      tooltip="只对 Workflow 里没写 timeout 的任务生效；流程 manifest 自己声明的超时优先（例如登录类流程 1800 秒）"
+                    >
+                      <InputNumber min={1} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="retry_times"
+                      label="重试次数上限"
+                      tooltip="自动重试默认关闭，此处为上限"
+                    >
+                      <InputNumber min={0} max={10} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="auto_retry"
+                      label="失败自动重试"
+                      valuePropName="checked"
+                      tooltip="默认关闭：有副作用的 Workflow（下单、同步）重跑可能产生重复数据"
+                    >
+                      <Switch />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              </Card>
 
-      <Card size="small" bordered={false} title="访问令牌">
-        <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-          配置后 /api/* 与 /mcp 需要携带令牌，/files/* 使用签名链接。服务端状态：
-          {settings?.server.auth_token_set ? '已配置（***）' : '未配置'}。修改后需重启服务生效；
-          保存时会同时写入本机浏览器，供管理后台自身调用。
-        </Typography.Paragraph>
-        <Space.Compact style={{ width: '100%' }}>
-          <Input.Password
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            placeholder="留空表示不启用令牌"
-            autoComplete="off"
-          />
-          <Button type="primary" loading={tokenBusy} onClick={() => persistToken(token.trim())}>
-            保存
-          </Button>
-          <Button loading={tokenBusy} onClick={testToken}>
-            测试
-          </Button>
-          <Button
-            danger
-            disabled={!token}
-            onClick={() => {
-              setToken('');
-              persistToken('');
-            }}
-          >
-            清除
-          </Button>
-        </Space.Compact>
-      </Card>
+              <Card size="small" bordered={false} title="浏览器行为">
+                <Row gutter={16}>
+                  <Col xs={24} sm={8}>
+                    <Form.Item
+                      name="keep_alive"
+                      label="浏览器保活"
+                      valuePropName="checked"
+                      tooltip="开启后任务结束与引擎退出时保留浏览器进程"
+                    >
+                      <Switch />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={8}>
+                    <Form.Item
+                      name="close_after_task"
+                      label="任务结束关闭浏览器"
+                      valuePropName="checked"
+                      tooltip="任务跑完立即关闭该账号的浏览器，释放内存；登录态保存在账号目录，下次启动无需重登。人工启动的浏览器不会被自动关闭"
+                    >
+                      <Switch />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={8}>
+                    <Form.Item
+                      name="headless"
+                      label="无头模式"
+                      valuePropName="checked"
+                      tooltip="下次启动浏览器时生效"
+                    >
+                      <Switch />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              </Card>
 
-      <Card size="small" bordered={false} title="接入地址（复制给 AI 客户端）">
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-          MCP 端点：Codex / Claude / WorkBuddy 等 MCP 客户端用这个地址接入。
-        </Typography.Paragraph>
-        <Space.Compact style={{ width: '100%' }}>
-          <Input readOnly value={endpoint.mcp} />
-          <Button onClick={() => copy(endpoint.mcp, 'MCP 端点')}>复制</Button>
-        </Space.Compact>
-        {isWildcardHost && (
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginTop: 8 }}
-            message={`监听地址是 ${endpointHost}，复制出的是本机回环地址；其他设备访问请把 127.0.0.1 换成这台机器的 IP 或域名`}
-          />
-        )}
-        <Typography.Paragraph type="secondary" style={{ margin: '12px 0 8px' }}>
-          REST API：脚本、curl 用这个地址。
-        </Typography.Paragraph>
-        <Space.Compact style={{ width: '100%' }}>
-          <Input readOnly value={endpoint.api} />
-          <Button onClick={() => copy(endpoint.api, 'REST 地址')}>复制</Button>
-        </Space.Compact>
-        {settings?.server.auth_token_set ? (
-          <Alert
-            type="info"
-            showIcon
-            style={{ marginTop: 12 }}
-            message="已启用访问令牌，客户端请求需携带 X-Auth-Token"
-          />
-        ) : (
-          <Alert
-            type="warning"
-            showIcon
-            style={{ marginTop: 12 }}
-            message="未启用访问令牌，仅建议在本机使用；对外监听必须先配置令牌"
-          />
-        )}
-      </Card>
+              <Card size="small" bordered={false} title="存储与清理">
+                <Row gutter={16}>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="artifact_retention_days"
+                      label="产物保留天数"
+                      tooltip="下载文件、截图与任务日志，默认 30 天"
+                    >
+                      <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item
+                      name="log_retention_days"
+                      label="日志保留天数"
+                      tooltip="重启服务后生效"
+                    >
+                      <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item name="downloads" label="下载目录">
+                      <Input placeholder="./downloads" />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={24} sm={12}>
+                    <Form.Item name="screenshots" label="截图目录">
+                      <Input placeholder="./screenshots" />
+                    </Form.Item>
+                  </Col>
+                </Row>
+              </Card>
+            </Space>
+          </Col>
 
-      <Card size="small" bordered={false} title="服务信息">
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-          服务端口：{settings?.server.host}:{settings?.server.port}（修改需重启服务）
-        </Typography.Paragraph>
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 4 }}>
-          数据库：{settings?.storage.database}
-        </Typography.Paragraph>
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          Workflow 目录：{settings?.storage.workflows}
-        </Typography.Paragraph>
-      </Card>
-    </Space>
+          <Col xs={24} xl={10}>
+            <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Card
+                size="small"
+                bordered={false}
+                title={
+                  <Space size={8}>
+                    访问令牌
+                    {settings?.server.auth_token_set ? (
+                      <Tag color="green" style={{ marginInlineEnd: 0 }}>
+                        已启用
+                      </Tag>
+                    ) : (
+                      <Tag style={{ marginInlineEnd: 0 }}>未启用</Tag>
+                    )}
+                  </Space>
+                }
+              >
+                <Typography.Paragraph type="secondary" style={{ marginTop: 0, fontSize: 12 }}>
+                  配置后 /api/* 与 /mcp 需要携带令牌，/files/* 使用签名链接。修改后需重启服务生效；保存时会同时写入本机浏览器，供管理后台自身调用。
+                </Typography.Paragraph>
+                <Input.Password
+                  value={token}
+                  onChange={(event) => setToken(event.target.value)}
+                  placeholder="输入令牌；留空表示不启用"
+                  autoComplete="off"
+                />
+                <Space style={{ marginTop: 8 }} wrap>
+                  <Button type="primary" loading={tokenBusy} onClick={() => persistToken(token.trim())}>
+                    保存令牌
+                  </Button>
+                  <Button loading={tokenBusy} onClick={testToken}>
+                    测试
+                  </Button>
+                  <Button
+                    danger
+                    disabled={!token}
+                    onClick={() => {
+                      setToken('');
+                      persistToken('');
+                    }}
+                  >
+                    清除
+                  </Button>
+                </Space>
+              </Card>
+
+              <Card size="small" bordered={false} title="接入地址（复制给 AI 客户端）">
+                <Typography.Text strong style={{ fontSize: 13 }}>
+                  MCP 端点
+                </Typography.Text>
+                <Typography.Paragraph type="secondary" style={{ margin: '2px 0 6px', fontSize: 12 }}>
+                  Codex / Claude / WorkBuddy 等 MCP 客户端用这个地址接入。
+                </Typography.Paragraph>
+                <Space.Compact style={{ width: '100%' }}>
+                  <Input readOnly value={endpoint.mcp} />
+                  <Button onClick={() => copy(endpoint.mcp, 'MCP 端点')}>复制</Button>
+                </Space.Compact>
+
+                <Typography.Text strong style={{ fontSize: 13, display: 'block', marginTop: 12 }}>
+                  REST API
+                </Typography.Text>
+                <Typography.Paragraph type="secondary" style={{ margin: '2px 0 6px', fontSize: 12 }}>
+                  脚本、curl 用这个地址。
+                </Typography.Paragraph>
+                <Space.Compact style={{ width: '100%' }}>
+                  <Input readOnly value={endpoint.api} />
+                  <Button onClick={() => copy(endpoint.api, 'REST 地址')}>复制</Button>
+                </Space.Compact>
+
+                {isWildcardHost && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginTop: 10 }}
+                    message={`监听地址是 ${endpointHost}，复制出的是本机回环地址；其他设备访问请把 127.0.0.1 换成这台机器的 IP 或域名`}
+                  />
+                )}
+                {settings?.server.auth_token_set ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginTop: 10 }}
+                    message="已启用访问令牌，客户端请求需携带 X-Auth-Token"
+                  />
+                ) : (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginTop: 10 }}
+                    message="未启用访问令牌，仅建议在本机使用；对外监听必须先配置令牌"
+                  />
+                )}
+              </Card>
+
+              <Card size="small" bordered={false} title="服务信息">
+                <Descriptions size="small" column={1} bordered styles={{ label: { width: 96 }, content: { wordBreak: 'break-all' } }}>
+                  <Descriptions.Item label="配置监听">
+                    {settings?.server.host}:{settings?.server.port}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="实际监听">
+                    {settings?.runtime ? `${settings.runtime.host}:${settings.runtime.port}` : '-'}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="数据库">{settings?.storage.database ?? '-'}</Descriptions.Item>
+                  <Descriptions.Item label="Workflow 目录">
+                    {settings?.storage.workflows ?? '-'}
+                  </Descriptions.Item>
+                </Descriptions>
+                {settings?.runtime && (
+                  <Alert
+                    type={settings.runtime.source === 'cli' ? 'warning' : 'info'}
+                    showIcon
+                    style={{ marginTop: 10 }}
+                    message={
+                      settings.runtime.source === 'cli'
+                        ? `本次由命令行参数覆盖监听地址（配置文件里是 ${settings.server.host}:${settings.server.port}）；改地址需重启服务`
+                        : '监听地址与配置文件一致；修改监听地址需要重启服务'
+                    }
+                  />
+                )}
+              </Card>
+            </Space>
+          </Col>
+        </Row>
+      </Form>
+    </div>
   );
 }
