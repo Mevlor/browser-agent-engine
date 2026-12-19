@@ -82,3 +82,21 @@ pre {
 .modal-fill .ant-tabs-content-holder { flex: 1; min-height: 0; }
 .modal-fill .ant-tabs-content { height: 100%; }
 .modal-fill .ant-tabs-tabpane { height: 100%; overflow: auto; }
+
+/* 总览热力图：只占左半边宽，超出横向滚动（滚动条常显）；窄屏铺满 */
+.heatmap-viewport {
+  width: 38%;
+  min-width: 280px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: #b8b8b8 #f0f0f0;
+}
+.heatmap-viewport::-webkit-scrollbar { height: 9px; }
+.heatmap-viewport::-webkit-scrollbar-track { background: #f0f0f0; border-radius: 5px; }
+.heatmap-viewport::-webkit-scrollbar-thumb { background: #b8b8b8; border-radius: 5px; }
+.heatmap-viewport::-webkit-scrollbar-thumb:hover { background: #999; }
+@media (max-width: 1199px) {
+  .heatmap-viewport { width: 100%; }
+}

@@ -1,6 +1,6 @@
-import { Alert, Card, Col, Progress, Row, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Card, Col, Progress, Row, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api, extractError } from '../../api/client';
@@ -93,52 +93,61 @@ function YearHeatmap({ daily }: { daily: OverviewDaily[] }) {
     }
   });
 
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // 默认滚到最右（最近日期）；切换周期 / 天数变化时同样对齐到最新
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [daily.length]);
+
   return (
-    <div style={{ overflowX: 'auto' }}>
-      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" style={{ display: 'block' }}>
-        {months.map((month, index) => (
-          <text
-            key={`${month.label}-${month.col}`}
-            x={leftPad + month.col * (cell + gap)}
-            y={12}
-            fontSize={10}
-            fill="#8c8c8c"
-          >
-            {index === 0 || month.col - months[index - 1].col >= 2 ? month.label : ''}
-          </text>
-        ))}
-        {[0, 2, 4, 6].map((row) => (
-          <text
-            key={row}
-            x={2}
-            y={topPad + row * (cell + gap) + cell - 1}
-            fontSize={10}
-            fill="#8c8c8c"
-          >
-            {['周一', '', '周三', '', '周五', '', '周日'][row]}
-          </text>
-        ))}
-        {daily.map((item, index) => {
-          const position = index + offset;
-          const col = Math.floor(position / 7);
-          const row = position % 7;
-          const level = heatLevel(item.tasks, max);
-          return (
-            <rect
-              key={item.date}
-              x={leftPad + col * (cell + gap)}
-              y={topPad + row * (cell + gap)}
-              width={cell}
-              height={cell}
-              rx={2}
-              fill={HEATMAP_COLORS[level]}
+    <>
+      <div ref={scrollRef} className="heatmap-viewport">
+        <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" style={{ display: 'block' }}>
+          {months.map((month, index) => (
+            <text
+              key={`${month.label}-${month.col}`}
+              x={leftPad + month.col * (cell + gap)}
+              y={12}
+              fontSize={10}
+              fill="#8c8c8c"
             >
-              <title>{`${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}） · 运行 ${formatLongDuration(item.runtime_seconds)}`}</title>
-            </rect>
-          );
-        })}
-      </svg>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+              {index === 0 || month.col - months[index - 1].col >= 2 ? month.label : ''}
+            </text>
+          ))}
+          {[0, 2, 4, 6].map((row) => (
+            <text
+              key={row}
+              x={2}
+              y={topPad + row * (cell + gap) + cell - 1}
+              fontSize={10}
+              fill="#8c8c8c"
+            >
+              {['周一', '', '周三', '', '周五', '', '周日'][row]}
+            </text>
+          ))}
+          {daily.map((item, index) => {
+            const position = index + offset;
+            const col = Math.floor(position / 7);
+            const row = position % 7;
+            const level = heatLevel(item.tasks, max);
+            return (
+              <rect
+                key={item.date}
+                x={leftPad + col * (cell + gap)}
+                y={topPad + row * (cell + gap)}
+                width={cell}
+                height={cell}
+                rx={2}
+                fill={HEATMAP_COLORS[level]}
+              >
+                <title>{`${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}） · 运行 ${formatLongDuration(item.runtime_seconds)}`}</title>
+              </rect>
+            );
+          })}
+        </svg>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
         <Typography.Text type="secondary" style={{ fontSize: 11 }}>
           少
         </Typography.Text>
@@ -152,7 +161,7 @@ function YearHeatmap({ daily }: { daily: OverviewDaily[] }) {
           每格一天 · 颜色越深执行越多 · 鼠标悬停看明细（含运行时长）
         </Typography.Text>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -161,6 +170,7 @@ export default function Dashboard() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [schedules, setSchedules] = useState<ScheduleInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [heatDays, setHeatDays] = useState(365);
 
   usePolling(async () => {
     try {
@@ -191,7 +201,7 @@ export default function Dashboard() {
     { title: '累计运行时间', value: formatLongDuration(totals?.runtime_seconds ?? 0) },
   ];
 
-  const daily = overview?.daily ?? [];
+  const daily = (overview?.daily ?? []).slice(-heatDays);
   const activeDays = daily.filter((item) => item.tasks > 0).length;
   const yearTotal = daily.reduce((sum, item) => sum + item.tasks, 0);
   const upcoming = schedules
@@ -235,20 +245,40 @@ export default function Dashboard() {
 
       <Card
         size="small"
-        title="全年执行热力图（近 365 天）"
         bordered={false}
+        title={
+          <Space size={8}>
+            执行热力图
+            <Tag color="green" style={{ marginInlineEnd: 0, fontWeight: 400 }}>
+              活跃 {activeDays} 天
+            </Tag>
+          </Space>
+        }
         extra={
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            共 {yearTotal} 次 · 活跃 {activeDays} 天
-          </Typography.Text>
+          <Space size={12} wrap>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              共 {yearTotal} 次
+            </Typography.Text>
+            <Segmented
+              size="small"
+              value={heatDays}
+              onChange={(value) => setHeatDays(Number(value))}
+              options={[
+                { label: '近一年', value: 365 },
+                { label: '近半年', value: 180 },
+                { label: '近 90 天', value: 90 },
+                { label: '近 30 天', value: 30 },
+              ]}
+            />
+          </Space>
         }
       >
         <YearHeatmap daily={daily} />
       </Card>
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
-          <Card size="small" title="系统资源" bordered={false}>
+      <Row gutter={[16, 16]} align="stretch">
+        <Col xs={24} lg={12} style={{ display: 'flex' }}>
+          <Card size="small" title="系统资源" bordered={false} style={{ width: '100%', height: '100%' }}>
             <Space direction="vertical" size={12} style={{ width: '100%' }}>
               <div>
                 <Typography.Text type="secondary">CPU 占用</Typography.Text>
@@ -275,11 +305,12 @@ export default function Dashboard() {
             </Space>
           </Card>
         </Col>
-        <Col xs={24} lg={12}>
+        <Col xs={24} lg={12} style={{ display: 'flex' }}>
           <Card
             size="small"
             title="接下来要跑"
             bordered={false}
+            style={{ width: '100%', height: '100%' }}
             extra={<Link to="/schedules">全部计划</Link>}
           >
             {upcoming.length === 0 ? (
