@@ -309,7 +309,7 @@ class TaskManager:
 
     def overview(self, days: int = 14, ranking_limit: int = 10) -> dict[str, Any]:
         """总览统计：累计执行次数/运行时长、近 N 天趋势、Workflow 执行排行。"""
-        days = max(1, min(int(days), 90))
+        days = max(1, min(int(days), 400))
         ranking_limit = max(1, min(int(ranking_limit), 50))
         # 运行时长 = finished - started（仅两端都有值且不为负）
         seconds_expr = case(
@@ -334,9 +334,12 @@ class TaskManager:
             else_=0,
         )
 
-        today = utcnow().date()
+        # 按本机本地日期分桶（用户在中国 UTC+8，凌晨任务不能算到前一天）
+        today = datetime.now().astimezone().date()
         start_date = today - timedelta(days=days - 1)
-        since = datetime(start_date.year, start_date.month, start_date.day)
+        since_local = datetime(start_date.year, start_date.month, start_date.day).astimezone()
+        since = since_local.astimezone(timezone.utc).replace(tzinfo=None)
+        day_expr = func.date(TaskRecord.created_at, "localtime")
 
         with self.db.session() as session:
             total_row = session.execute(
@@ -349,14 +352,14 @@ class TaskManager:
             ).one()
             day_rows = session.execute(
                 select(
-                    func.date(TaskRecord.created_at),
+                    day_expr,
                     func.count(),
                     func.coalesce(func.sum(success_expr), 0),
                     func.coalesce(func.sum(failed_expr), 0),
                     func.coalesce(func.sum(seconds_expr), 0.0),
                 )
                 .where(TaskRecord.created_at >= since)
-                .group_by(func.date(TaskRecord.created_at))
+                .group_by(day_expr)
             ).all()
             rank_rows = session.execute(
                 select(

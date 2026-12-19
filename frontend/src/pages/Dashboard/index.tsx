@@ -6,11 +6,31 @@ import { Link } from 'react-router-dom';
 import { api, extractError } from '../../api/client';
 import { NameId } from '../../components/NameId';
 import { usePolling } from '../../hooks/usePolling';
-import type { Overview, OverviewRanking, SystemStatus, TaskStatus } from '../../types';
+import type { OverviewDaily, Overview, OverviewRanking, ScheduleInfo, SystemStatus } from '../../types';
 import { formatLongDuration, formatTime } from '../../utils/format';
-import { taskStatusLabel } from '../../utils/labels';
 
-const TASK_STATUS_ORDER = ['RUNNING', 'QUEUED', 'PENDING', 'SUCCESS', 'FAILED', 'CANCELLED', 'TIMEOUT'] as const;
+const HEATMAP_COLORS = ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'];
+
+function heatLevel(tasks: number, max: number): number {
+  if (tasks <= 0) return 0;
+  const ratio = tasks / Math.max(1, max);
+  if (ratio <= 0.25) return 1;
+  if (ratio <= 0.5) return 2;
+  if (ratio <= 0.75) return 3;
+  return 4;
+}
+
+/** 从下次运行时间换算相对时间（「3 分钟后」「2 小时后」） */
+function formatCountdown(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+  if (Number.isNaN(diff)) return '';
+  if (diff <= 5) return '即将触发';
+  if (diff < 60) return `${Math.ceil(diff)} 秒后`;
+  if (diff < 3600) return `${Math.ceil(diff / 60)} 分钟后`;
+  if (diff < 86400) return `${Math.ceil(diff / 3600)} 小时后`;
+  return `${Math.ceil(diff / 86400)} 天后`;
+}
 
 const rankingColumns: ColumnsType<OverviewRanking> = [
   {
@@ -51,72 +71,107 @@ const rankingColumns: ColumnsType<OverviewRanking> = [
   },
 ];
 
-/** 极简柱状图（不引图表库）：14 天趋势用，hover 有 title 提示。 */
-function BarChart({
-  bars,
-  color,
-  unit = '',
-}: {
-  bars: { label: string; value: number; tip: string }[];
-  color: string;
-  unit?: string;
-}) {
-  const max = Math.max(1, ...bars.map((item) => item.value));
-  const width = 560;
-  const height = 190;
-  const padTop = 16;
-  const padBottom = 24;
-  const padX = 6;
-  const slot = (width - padX * 2) / Math.max(1, bars.length);
-  const barWidth = Math.min(30, slot * 0.62);
-  const plotHeight = height - padTop - padBottom;
+/** 全年执行热力图（GitHub 贡献图样式，自绘 SVG，无图表库依赖）。每格 = 一天，颜色 = 当天执行次数。 */
+function YearHeatmap({ daily }: { daily: OverviewDaily[] }) {
+  const max = Math.max(1, ...daily.map((item) => item.tasks));
+  const cell = 11;
+  const gap = 3;
+  const leftPad = 30;
+  const topPad = 18;
+  // 周一为每行第一格：偏移放在开头，空格不画
+  const firstDate = daily[0]?.date;
+  const offset = firstDate
+    ? (new Date(`${firstDate}T00:00:00Z`).getUTCDay() + 6) % 7
+    : 0;
+  const weeks = Math.ceil((daily.length + offset) / 7);
+  const width = leftPad + weeks * (cell + gap) + 4;
+  const height = topPad + 7 * (cell + gap) + 4;
+  const months: { col: number; label: string }[] = [];
+  daily.forEach((item, index) => {
+    if (item.date.endsWith('-01')) {
+      months.push({ col: Math.floor((index + offset) / 7), label: `${Number(item.date.slice(5, 7))}月` });
+    }
+  });
 
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 190 }} role="img">
-      <line x1={padX} y1={height - padBottom} x2={width - padX} y2={height - padBottom} stroke="#f0f0f0" />
-      {bars.map((item, index) => {
-        const barHeight = (item.value / max) * plotHeight;
-        const x = padX + index * slot + (slot - barWidth) / 2;
-        const y = height - padBottom - barHeight;
-        return (
-          <g key={item.label}>
+    <div style={{ overflowX: 'auto' }}>
+      <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" style={{ display: 'block' }}>
+        {months.map((month, index) => (
+          <text
+            key={`${month.label}-${month.col}`}
+            x={leftPad + month.col * (cell + gap)}
+            y={12}
+            fontSize={10}
+            fill="#8c8c8c"
+          >
+            {index === 0 || month.col - months[index - 1].col >= 2 ? month.label : ''}
+          </text>
+        ))}
+        {[0, 2, 4, 6].map((row) => (
+          <text
+            key={row}
+            x={2}
+            y={topPad + row * (cell + gap) + cell - 1}
+            fontSize={10}
+            fill="#8c8c8c"
+          >
+            {['周一', '', '周三', '', '周五', '', '周日'][row]}
+          </text>
+        ))}
+        {daily.map((item, index) => {
+          const position = index + offset;
+          const col = Math.floor(position / 7);
+          const row = position % 7;
+          const level = heatLevel(item.tasks, max);
+          return (
             <rect
-              x={x}
-              y={barHeight > 0 ? y : height - padBottom - 1}
-              width={barWidth}
-              height={Math.max(barHeight, item.value > 0 ? 2 : 0)}
-              rx={3}
-              fill={color}
-              opacity={item.value > 0 ? 0.9 : 0.15}
+              key={item.date}
+              x={leftPad + col * (cell + gap)}
+              y={topPad + row * (cell + gap)}
+              width={cell}
+              height={cell}
+              rx={2}
+              fill={HEATMAP_COLORS[level]}
             >
-              <title>{item.tip}</title>
+              <title>{`${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}） · 运行 ${formatLongDuration(item.runtime_seconds)}`}</title>
             </rect>
-            {(index === 0 || index === bars.length - 1 || index % 3 === 0) && (
-              <text x={x + barWidth / 2} y={height - 8} textAnchor="middle" fontSize={10} fill="#999">
-                {item.label}
-              </text>
-            )}
-          </g>
-        );
-      })}
-      <text x={padX} y={11} fontSize={10} fill="#999">
-        峰值 {max}
-        {unit}
-      </text>
-    </svg>
+          );
+        })}
+      </svg>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          少
+        </Typography.Text>
+        {HEATMAP_COLORS.map((color) => (
+          <span key={color} style={{ width: 11, height: 11, borderRadius: 2, background: color, display: 'inline-block' }} />
+        ))}
+        <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+          多
+        </Typography.Text>
+        <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 12 }}>
+          每格一天 · 颜色越深执行越多 · 鼠标悬停看明细（含运行时长）
+        </Typography.Text>
+      </div>
+    </div>
   );
 }
 
 export default function Dashboard() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [schedules, setSchedules] = useState<ScheduleInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   usePolling(async () => {
     try {
-      const [systemStatus, overviewData] = await Promise.all([api.systemStatus(), api.overview(14)]);
+      const [systemStatus, overviewData, scheduleList] = await Promise.all([
+        api.systemStatus(),
+        api.overview(365),
+        api.listSchedules(),
+      ]);
       setStatus(systemStatus);
       setOverview(overviewData);
+      setSchedules(scheduleList);
       setError(null);
     } catch (exc) {
       setError(extractError(exc));
@@ -137,16 +192,12 @@ export default function Dashboard() {
   ];
 
   const daily = overview?.daily ?? [];
-  const countBars = daily.map((item) => ({
-    label: item.date.slice(5),
-    value: item.tasks,
-    tip: `${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}）`,
-  }));
-  const runtimeBars = daily.map((item) => ({
-    label: item.date.slice(5),
-    value: Math.round((item.runtime_seconds / 60) * 10) / 10,
-    tip: `${item.date}：运行 ${formatLongDuration(item.runtime_seconds)}`,
-  }));
+  const activeDays = daily.filter((item) => item.tasks > 0).length;
+  const yearTotal = daily.reduce((sum, item) => sum + item.tasks, 0);
+  const upcoming = schedules
+    .filter((item) => item.enabled && item.next_run_at)
+    .sort((a, b) => new Date(a.next_run_at as string).getTime() - new Date(b.next_run_at as string).getTime())
+    .slice(0, 5);
 
   const errorProfiles = status?.profiles.items.filter((item) => item.status === 'ERROR') ?? [];
 
@@ -182,18 +233,18 @@ export default function Dashboard() {
         ))}
       </Row>
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
-          <Card size="small" title={`近 ${overview?.window_days ?? 14} 天执行次数`} bordered={false}>
-            <BarChart bars={countBars} color="#1677ff" unit=" 次" />
-          </Card>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Card size="small" title={`近 ${overview?.window_days ?? 14} 天运行时长`} bordered={false}>
-            <BarChart bars={runtimeBars} color="#52c41a" unit=" 分钟" />
-          </Card>
-        </Col>
-      </Row>
+      <Card
+        size="small"
+        title="全年执行热力图（近 365 天）"
+        bordered={false}
+        extra={
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            共 {yearTotal} 次 · 活跃 {activeDays} 天
+          </Typography.Text>
+        }
+      >
+        <YearHeatmap daily={daily} />
+      </Card>
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
@@ -225,21 +276,29 @@ export default function Dashboard() {
           </Card>
         </Col>
         <Col xs={24} lg={12}>
-          <Card size="small" title="任务分布" bordered={false}>
-            <Space wrap size={[8, 8]}>
-              {TASK_STATUS_ORDER.map((key) => (
-                <Tag key={key} color={key === 'RUNNING' ? 'processing' : undefined}>
-                  {taskStatusLabel(key as TaskStatus)} {taskCounts?.[key] ?? 0}
-                </Tag>
-              ))}
-            </Space>
-            <div style={{ marginTop: 16 }}>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                运行中任务 {status?.scheduler.running.length ?? 0} 个 · 排队 Profile{' '}
-                {Object.keys(status?.scheduler.queued ?? {}).length} 个 · 运行时长{' '}
-                {status?.uptime_seconds ? formatLongDuration(status.uptime_seconds) : '-'}
-              </Typography.Text>
-            </div>
+          <Card
+            size="small"
+            title="接下来要跑"
+            bordered={false}
+            extra={<Link to="/schedules">全部计划</Link>}
+          >
+            {upcoming.length === 0 ? (
+              <Typography.Text type="secondary">没有启用中的计划任务</Typography.Text>
+            ) : (
+              <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                {upcoming.map((item) => (
+                  <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Link to="/schedules" style={{ minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <Typography.Text strong>{item.name || item.id}</Typography.Text>
+                    </Link>
+                    <Tag style={{ marginInlineEnd: 0 }}>{item.targets.length} 个账号</Tag>
+                    <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                      {formatCountdown(item.next_run_at)} · {item.next_run_at ? formatTime(item.next_run_at).slice(0, 11) : '-'}
+                    </Typography.Text>
+                  </div>
+                ))}
+              </Space>
+            )}
           </Card>
         </Col>
       </Row>

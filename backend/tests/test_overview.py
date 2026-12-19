@@ -49,9 +49,13 @@ def _add_task(engine, task_id, workflow_id, status, created, duration, **extra) 
 
 def test_overview_totals_daily_and_ranking(ctx) -> None:
     client, engine = ctx
+    from datetime import datetime
+
     now = utcnow()
-    today = now - timedelta(minutes=5)
-    yesterday = today - timedelta(days=1)
+    local_today = datetime.now().date()
+    yesterday_key = (local_today - timedelta(days=1)).isoformat()
+    today = now
+    yesterday = now - timedelta(days=1)
 
     _add_task(engine, "t_a1", "demo/a", "SUCCESS", today, 10)
     _add_task(engine, "t_a2", "demo/a", "SUCCESS", today, 20)
@@ -71,12 +75,19 @@ def test_overview_totals_daily_and_ranking(ctx) -> None:
     daily = data["daily"]
     assert len(daily) == 14
     by_date = {item["date"]: item for item in daily}
-    assert by_date[today.date().isoformat()]["tasks"] == 4
-    assert by_date[today.date().isoformat()]["success"] == 2
-    assert by_date[today.date().isoformat()]["failed"] == 1
-    assert by_date[yesterday.date().isoformat()]["tasks"] == 1
-    assert abs(by_date[yesterday.date().isoformat()]["runtime_seconds"] - 100.0) < 0.01
-    assert daily[-1]["date"] == utcnow().date().isoformat()
+    today_key = local_today.isoformat()
+    assert by_date[today_key]["tasks"] == 4
+    assert by_date[today_key]["success"] == 2
+    assert by_date[today_key]["failed"] == 1
+    assert by_date[yesterday_key]["tasks"] == 1
+    assert abs(by_date[yesterday_key]["runtime_seconds"] - 100.0) < 0.01
+    assert daily[-1]["date"] == today_key
+
+    # 热力图用：支持近一年（366 天）
+    year = client.get("/api/system/overview", params={"days": 365}).json()
+    assert len(year["daily"]) == 365
+    assert year["daily"][-1]["date"] == today_key
+    assert year["daily"][-1]["tasks"] == 4
 
     ranking = data["ranking"]
     assert [item["workflow_id"] for item in ranking] == ["demo/a", "demo/b"]
