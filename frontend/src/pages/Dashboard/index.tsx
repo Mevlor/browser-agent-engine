@@ -233,48 +233,66 @@ export default function Dashboard() {
         />
       )}
 
-      <Row gutter={[16, 16]}>
-        {cards.map((item) => (
-          <Col key={item.title} xs={12} md={8} xl={6} xxl={3}>
-            <Card size="small" bordered={false}>
-              <Statistic title={item.title} value={item.value} valueStyle={{ fontSize: 24 }} />
-            </Card>
-          </Col>
-        ))}
+      <Row gutter={[16, 16]} align="stretch">
+        <Col xs={24} xl={12} style={{ display: 'flex' }}>
+          <Card
+            size="small"
+            bordered={false}
+            style={{ width: '100%', height: '100%' }}
+            title={
+              <Space size={8}>
+                执行热力图
+                <Tag color="green" style={{ marginInlineEnd: 0, fontWeight: 400 }}>
+                  活跃 {activeDays} 天
+                </Tag>
+              </Space>
+            }
+            extra={
+              <Space size={12} wrap>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  共 {yearTotal} 次
+                </Typography.Text>
+                <Segmented
+                  size="small"
+                  value={heatDays}
+                  onChange={(value) => setHeatDays(Number(value))}
+                  options={[
+                    { label: '近一年', value: 365 },
+                    { label: '近半年', value: 180 },
+                    { label: '近 90 天', value: 90 },
+                    { label: '近 30 天', value: 30 },
+                  ]}
+                />
+              </Space>
+            }
+          >
+            <YearHeatmap daily={daily} />
+          </Card>
+        </Col>
+        <Col xs={24} xl={12}>
+          <div className="stat-grid">
+            {cards.map((item) => (
+              <Card
+                key={item.title}
+                size="small"
+                bordered={false}
+                style={{ height: '100%' }}
+                styles={{
+                  body: {
+                    height: '100%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    padding: '12px 14px',
+                  },
+                }}
+              >
+                <Statistic title={item.title} value={item.value} valueStyle={{ fontSize: 22 }} />
+              </Card>
+            ))}
+          </div>
+        </Col>
       </Row>
-
-      <Card
-        size="small"
-        bordered={false}
-        title={
-          <Space size={8}>
-            执行热力图
-            <Tag color="green" style={{ marginInlineEnd: 0, fontWeight: 400 }}>
-              活跃 {activeDays} 天
-            </Tag>
-          </Space>
-        }
-        extra={
-          <Space size={12} wrap>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              共 {yearTotal} 次
-            </Typography.Text>
-            <Segmented
-              size="small"
-              value={heatDays}
-              onChange={(value) => setHeatDays(Number(value))}
-              options={[
-                { label: '近一年', value: 365 },
-                { label: '近半年', value: 180 },
-                { label: '近 90 天', value: 90 },
-                { label: '近 30 天', value: 30 },
-              ]}
-            />
-          </Space>
-        }
-      >
-        <YearHeatmap daily={daily} />
-      </Card>
 
       <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} lg={12} style={{ display: 'flex' }}>
