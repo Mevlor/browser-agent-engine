@@ -12,9 +12,10 @@ import { formatLongDuration, formatTime } from '../../utils/format';
 
 const HEATMAP_COLORS = ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'];
 
-function heatLevel(tasks: number, max: number): number {
-  if (tasks <= 0) return 0;
-  const ratio = tasks / Math.max(1, max);
+/** 热力档位：按当天运行时长（秒）相对最大值分 5 档，0 表示无运行 */
+function heatLevel(seconds: number, max: number): number {
+  if (seconds <= 0) return 0;
+  const ratio = seconds / Math.max(1, max);
   if (ratio <= 0.25) return 1;
   if (ratio <= 0.5) return 2;
   if (ratio <= 0.75) return 3;
@@ -72,7 +73,7 @@ const rankingColumns: ColumnsType<OverviewRanking> = [
   },
 ];
 
-/** 全年执行热力图（GitHub 贡献图样式，自绘 SVG，无图表库依赖）。每格 = 一天，颜色 = 当天执行次数。 */
+/** 全年执行热力图（GitHub 贡献图样式，自绘 SVG，无图表库依赖）。每格 = 一天，颜色 = 当天运行时长。 */
 function YearHeatmap({
   daily,
   align = 'right',
@@ -82,7 +83,7 @@ function YearHeatmap({
   align?: 'left' | 'right';
   resetKey?: string;
 }) {
-  const max = Math.max(1, ...daily.map((item) => item.tasks));
+  const max = Math.max(1, ...daily.map((item) => item.runtime_seconds));
   const cell = 11;
   const gap = 3;
   const leftPad = 2;
@@ -142,7 +143,7 @@ function YearHeatmap({
               const position = index + offset;
               const col = Math.floor(position / 7);
               const row = position % 7;
-              const level = heatLevel(item.tasks, max);
+              const level = heatLevel(item.runtime_seconds, max);
               return (
                 <rect
                   key={item.date}
@@ -153,7 +154,7 @@ function YearHeatmap({
                   rx={2}
                   fill={HEATMAP_COLORS[level]}
                 >
-                  <title>{`${item.date}：执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}） · 运行 ${formatLongDuration(item.runtime_seconds)}`}</title>
+                  <title>{`${item.date}：运行 ${formatLongDuration(item.runtime_seconds)} · 执行 ${item.tasks} 次（成功 ${item.success} / 失败 ${item.failed}）`}</title>
                 </rect>
               );
             })}
@@ -171,7 +172,7 @@ function YearHeatmap({
           多
         </Typography.Text>
         <Typography.Text type="secondary" style={{ fontSize: 11, marginLeft: 12 }}>
-          每格一天 · 颜色越深执行越多 · 鼠标悬停看明细（含运行时长）
+          每格一天 · 颜色越深当天运行越久 · 鼠标悬停看明细
         </Typography.Text>
       </div>
     </>
