@@ -11,14 +11,16 @@ const PROFILE_COLORS: Record<ProfileStatus, string> = {
   ERROR: 'error',
 };
 
-const TASK_COLORS: Record<TaskStatus, string> = {
+//: 任务状态统一配色：7 种状态 7 种颜色，任务列表、批次标签、详情共用
+//: 灰=未开始、金=排队、蓝=执行中、绿=成功、红=失败、橙=超时、紫=已取消
+export const TASK_STATUS_COLORS: Record<TaskStatus, string> = {
   PENDING: 'default',
   QUEUED: 'gold',
   RUNNING: 'processing',
   SUCCESS: 'success',
   FAILED: 'error',
-  CANCELLED: 'default',
-  TIMEOUT: 'warning',
+  TIMEOUT: 'orange',
+  CANCELLED: 'purple',
 };
 
 export function ProfileStatusTag({ status }: { status: ProfileStatus }) {
@@ -31,7 +33,7 @@ export function ProfileStatusTag({ status }: { status: ProfileStatus }) {
 
 export function TaskStatusTag({ status }: { status: TaskStatus }) {
   return (
-    <Tag color={TASK_COLORS[status] ?? 'default'} title={status}>
+    <Tag color={TASK_STATUS_COLORS[status] ?? 'default'} title={status}>
       {taskStatusLabel(status)}
     </Tag>
   );

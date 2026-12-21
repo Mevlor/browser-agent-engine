@@ -23,7 +23,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api, extractError } from '../../api/client';
 import SearchBox from '../../components/SearchBox';
 import { NameId } from '../../components/NameId';
-import { isTerminal, TaskStatusTag } from '../../components/StatusTag';
+import { isTerminal, TASK_STATUS_COLORS, TaskStatusTag } from '../../components/StatusTag';
 import TaskDetailModal from '../../components/TaskDetailModal';
 import { usePolling } from '../../hooks/usePolling';
 import type { ParamSpec, Profile, Task, TaskBatch, TaskStatus, WorkflowDetail, WorkflowInfo } from '../../types';
@@ -75,14 +75,17 @@ function BatchStatusCounts({
   counts: Partial<Record<TaskStatus, number>>;
   total: number;
 }) {
-  const parts = BATCH_STATUS_ORDER.filter((status) => counts[status]).map(
-    (status) => `${taskStatusLabel(status)} ${counts[status]}`,
-  );
+  const parts = BATCH_STATUS_ORDER.filter((status) => counts[status]).map((status) => ({
+    status,
+    text: `${taskStatusLabel(status)} ${counts[status]}`,
+  }));
   if (parts.length === 0) return <span>{total} 个任务</span>;
   return (
     <Space size={4} wrap>
-      {parts.map((text) => (
-        <Tag key={text}>{text}</Tag>
+      {parts.map((item) => (
+        <Tag key={item.status} color={TASK_STATUS_COLORS[item.status]} style={{ marginInlineEnd: 0 }}>
+          {item.text}
+        </Tag>
       ))}
     </Space>
   );
