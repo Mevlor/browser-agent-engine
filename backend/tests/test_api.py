@@ -1205,6 +1205,79 @@ def test_restart_settings_are_persisted(client, tmp_settings) -> None:
     assert "auth_token_set" not in raw["server"]
 
 
+def test_remote_listen_settings_are_guarded_and_persisted(client, tmp_settings) -> None:
+    """监听地址/端口/远程开关可在设置页修改：对外监听必须同时有 allow_remote 与令牌。"""
+    from app.core.config import load_settings
+
+    # 非回环地址 + 未开远程：拒绝，且不能留下半套配置
+    resp = client.put("/api/system/settings", json={"server_host": "0.0.0.0"})
+    assert resp.status_code == 400
+    assert "允许远程访问" in resp.json()["error"]["message"]
+    assert tmp_settings.server.host == "127.0.0.1"
+
+    # 带协议的地址直接拒绝
+    resp = client.put("/api/system/settings", json={"server_host": "http://0.0.0.0:9000"})
+    assert resp.status_code == 400
+
+    # 开了远程但没有令牌：拒绝
+    resp = client.put(
+        "/api/system/settings", json={"server_host": "0.0.0.0", "allow_remote": True}
+    )
+    assert resp.status_code == 400
+    assert "访问令牌" in resp.json()["error"]["message"]
+
+    # 先存令牌（重启生效，但校验读的是改完后的值），再保存对外监听：通过
+    assert client.put("/api/system/settings", json={"auth_token": "secret-token"}).status_code == 200
+    resp = client.put(
+        "/api/system/settings",
+        json={"server_host": "0.0.0.0", "server_port": 9100, "allow_remote": True},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "server.host" in body["changed"] and "server.port" in body["changed"]
+    assert any(item.startswith("server.allow_remote") for item in body["requires_restart"])
+    fresh = load_settings(tmp_settings.config_path, create_dirs=False)
+    assert (fresh.server.host, fresh.server.port, fresh.server.allow_remote) == ("0.0.0.0", 9100, True)
+    assert fresh.server.auth_token == "secret-token"
+
+    # 对外监听状态下清空令牌：拒绝，避免重启后启动失败
+    resp = client.put("/api/system/settings", json={"auth_token": ""})
+    assert resp.status_code == 400
+
+    # 关掉远程开关（地址仍是 0.0.0.0）：同样拒绝
+    resp = client.put("/api/system/settings", json={"allow_remote": False})
+    assert resp.status_code == 400
+
+    # 改回本机 + 关闭远程 + 清空令牌：允许
+    resp = client.put(
+        "/api/system/settings",
+        json={"server_host": "127.0.0.1", "allow_remote": False, "auth_token": ""},
+    )
+    assert resp.status_code == 200
+    fresh = load_settings(tmp_settings.config_path, create_dirs=False)
+    assert (fresh.server.host, fresh.server.allow_remote, fresh.server.auth_token) == (
+        "127.0.0.1",
+        False,
+        "",
+    )
+
+
+def test_unchanged_listen_settings_are_not_marked_for_restart(client, tmp_settings) -> None:
+    """表单每次都带上监听字段：值没变就不能提示「需重启」或触发落盘标记。"""
+    resp = client.put(
+        "/api/system/settings",
+        json={
+            "server_host": tmp_settings.server.host,
+            "server_port": tmp_settings.server.port,
+            "allow_remote": tmp_settings.server.allow_remote,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["changed"] == []
+    assert body["requires_restart"] == []
+
+
 def test_files_require_signature_when_token_set(tmp_settings, fake_factory) -> None:
     from pathlib import Path
 

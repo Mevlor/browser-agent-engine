@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.core.config import load_settings  # noqa: E402
+from app.core.config import is_loopback_host, load_settings  # noqa: E402
 
 
 class _SignatureMaskFilter(logging.Filter):
@@ -63,14 +63,14 @@ def main(argv: list[str] | None = None) -> int:
     port = args.port or settings.server.port
 
     # 安全护栏：无鉴权时只允许监听本机；对外监听必须显式开启并配置令牌
-    loopback = {"127.0.0.1", "localhost", "::1"}
-    if host not in loopback:
+    if not is_loopback_host(host):
         if not settings.server.allow_remote:
             print(f"[FAIL] 拒绝监听 {host}：服务默认无鉴权，只允许本机访问。")
-            print("       确需对外，请在 config/settings.json 设置 server.allow_remote=true 并配置 server.auth_token。")
+            print("       确需对外，请在管理后台「系统设置 → 服务监听」开启「允许远程访问」并配置访问令牌。")
             return 2
         if not settings.server.auth_token.strip():
-            print(f"[FAIL] 拒绝监听 {host}：server.allow_remote=true 但未配置 server.auth_token。")
+            print(f"[FAIL] 拒绝监听 {host}：已开启允许远程访问但未配置访问令牌。")
+            print("       请在管理后台「系统设置 → 访问令牌」保存令牌后重试。")
             return 2
         print(f"[WARN] 正在对外监听 {host}：/api 与 /mcp 需要携带 X-Auth-Token。")
 

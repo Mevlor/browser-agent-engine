@@ -38,6 +38,7 @@ const SETTING_LABELS: Record<string, string> = {
   'browser.headless': '无头模式',
   'server.host': '监听地址',
   'server.port': '监听端口',
+  'server.allow_remote': '允许远程访问',
   'server.auth_token': '访问令牌',
   'workflow.write_enabled': 'AI 写 Workflow 权限',
 };
@@ -50,6 +51,9 @@ function settingLabel(entry: string): string {
   return `${SETTING_LABELS[key] ?? key}${note}`;
 }
 
+/** 回环监听地址：只在本机可访问，其余（0.0.0.0、::、局域网 IP 等）都算对外监听。 */
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+
 export default function Settings() {
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm();
@@ -59,6 +63,18 @@ export default function Settings() {
   const [lastResult, setLastResult] = useState<UpdateSettingsResult | null>(null);
   const [token, setToken] = useState(() => localStorage.getItem('ba_token') ?? '');
   const [tokenBusy, setTokenBusy] = useState(false);
+
+  // 监听设置随表单编辑实时预览，提前提示「对外监听」的必备条件
+  const watchedHost = String((Form.useWatch('server_host', form) ?? settings?.server.host ?? '127.0.0.1') || '');
+  const watchedPort = Number(Form.useWatch('server_port', form) ?? settings?.server.port ?? 9000);
+  const watchedAllowRemote = Boolean(Form.useWatch('allow_remote', form) ?? settings?.server.allow_remote ?? false);
+  const watchedHostIsRemote = !LOOPBACK_HOSTS.has(watchedHost.trim().toLowerCase());
+  const tokenConfigured = Boolean(settings?.server.auth_token_set);
+
+  const runtime = settings?.runtime;
+  const configuredAddress = settings ? `${settings.server.host}:${settings.server.port}` : '';
+  const runtimeAddress = runtime ? `${runtime.host}:${runtime.port}` : '';
+  const addressMismatch = Boolean(runtime && configuredAddress && runtimeAddress !== configuredAddress);
 
   const endpointHost = settings?.runtime?.host ?? settings?.server.host ?? '127.0.0.1';
   const endpointPort = settings?.runtime?.port ?? settings?.server.port ?? 9000;
@@ -100,6 +116,9 @@ export default function Settings() {
         downloads: current.storage.downloads,
         screenshots: current.storage.screenshots,
         log_retention_days: current.storage.log_retention_days,
+        server_host: current.server.host,
+        server_port: current.server.port,
+        allow_remote: current.server.allow_remote,
       });
     } catch (exc) {
       message.error(extractError(exc));
@@ -125,7 +144,19 @@ export default function Settings() {
       const result = await api.updateSettings(values);
       setLastResult(result);
       setSettings(result.settings);
-      message.success(`已更新 ${result.applied.length} 项配置`);
+      const appliedCount = result.applied.length;
+      const restartCount = result.requires_restart.length;
+      if (appliedCount > 0) {
+        message.success(
+          restartCount > 0
+            ? `已更新 ${appliedCount} 项配置，另有 ${restartCount} 项需重启服务生效`
+            : `已更新 ${appliedCount} 项配置`,
+        );
+      } else if (result.changed?.length) {
+        message.success('配置已保存，重启服务后生效');
+      } else {
+        message.info('没有需要保存的修改');
+      }
     } catch (exc) {
       message.error(extractError(exc));
     } finally {
@@ -336,6 +367,66 @@ export default function Settings() {
 
           <Col xs={24} xl={10}>
             <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Card size="small" bordered={false} title="服务监听">
+                <Row gutter={16}>
+                  <Col xs={16} sm={14}>
+                    <Form.Item
+                      name="server_host"
+                      label="监听地址"
+                      rules={[{ required: true, whitespace: true, message: '请输入监听地址' }]}
+                      tooltip="127.0.0.1 仅本机可访问；0.0.0.0 监听所有网卡（对外访问需同时开启「允许远程访问」并配置令牌）"
+                    >
+                      <Input placeholder="127.0.0.1" autoComplete="off" />
+                    </Form.Item>
+                  </Col>
+                  <Col xs={8} sm={10}>
+                    <Form.Item
+                      name="server_port"
+                      label="监听端口"
+                      rules={[{ required: true, message: '请输入端口' }]}
+                    >
+                      <InputNumber min={1} max={65535} precision={0} style={{ width: '100%' }} />
+                    </Form.Item>
+                  </Col>
+                </Row>
+                <Form.Item
+                  name="allow_remote"
+                  label="允许远程访问"
+                  valuePropName="checked"
+                  style={{ marginBottom: 8 }}
+                  tooltip="关闭时只允许监听本机回环地址；开启后必须配置访问令牌，否则保存与启动都会被拒绝"
+                >
+                  <Switch />
+                </Form.Item>
+                {watchedHostIsRemote && !watchedAllowRemote && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginBottom: 8 }}
+                    message={`监听 ${watchedHost} 属于对外监听：请开启「允许远程访问」`}
+                  />
+                )}
+                {watchedHostIsRemote && watchedAllowRemote && !tokenConfigured && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    style={{ marginBottom: 8 }}
+                    message="对外监听必须先保存访问令牌：在下方「访问令牌」卡片保存后，再回来保存修改"
+                  />
+                )}
+                {watchedHostIsRemote && watchedAllowRemote && tokenConfigured && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginBottom: 8 }}
+                    message={`重启服务后其他设备可用 http://<本机IP>:${watchedPort} 访问；客户端需携带 X-Auth-Token`}
+                  />
+                )}
+                <Typography.Paragraph type="secondary" style={{ margin: '4px 0 0', fontSize: 12 }}>
+                  修改监听地址、端口或远程开关后需重启服务生效（托盘菜单「重启服务」或重新运行 Start-Engine.bat）。
+                </Typography.Paragraph>
+              </Card>
+
               <Card
                 size="small"
                 bordered={false}
@@ -444,13 +535,15 @@ export default function Settings() {
                 </Descriptions>
                 {settings?.runtime && (
                   <Alert
-                    type={settings.runtime.source === 'cli' ? 'warning' : 'info'}
+                    type={settings.runtime.source === 'cli' || addressMismatch ? 'warning' : 'info'}
                     showIcon
                     style={{ marginTop: 10 }}
                     message={
                       settings.runtime.source === 'cli'
-                        ? `本次由命令行参数覆盖监听地址（配置文件里是 ${settings.server.host}:${settings.server.port}）；改地址需重启服务`
-                        : '监听地址与配置文件一致；修改监听地址需要重启服务'
+                        ? `本次由命令行参数覆盖监听地址（配置文件里是 ${configuredAddress}）；改地址需重启服务`
+                        : addressMismatch
+                          ? `配置的监听地址是 ${configuredAddress}，当前运行在 ${runtimeAddress}；重启服务后按新地址监听`
+                          : '监听地址与配置文件一致；修改监听地址需要重启服务'
                     }
                   />
                 )}

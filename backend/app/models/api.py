@@ -46,6 +46,8 @@ class SettingsUpdateRequest(BaseModel):
     auto_retry: bool | None = None
     server_host: str | None = None
     server_port: int | None = None
+    #: 允许监听非回环地址（对外访问）；必须同时配置访问令牌，否则保存/启动都会被拒
+    allow_remote: bool | None = None
     auth_token: str | None = None
     #: 是否允许 AI 通过 MCP 新建/修改 Workflow（读能力不受影响）
     workflow_write_enabled: bool | None = None

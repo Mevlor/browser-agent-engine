@@ -18,6 +18,13 @@ from ..utils.paths import CONFIG_DIR, PROJECT_ROOT, ensure_dir, resolve_path
 DEFAULT_SETTINGS_PATH = CONFIG_DIR / "settings.json"
 ENV_CONFIG_PATH = "BROWSER_AGENT_CONFIG"
 
+#: 视为「仅本机」的监听地址；其余地址视为对外监听，必须显式开启 allow_remote 并配置令牌
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_loopback_host(host: str | None) -> bool:
+    return (host or "").strip().lower() in LOOPBACK_HOSTS
+
 
 class ServerSettings(BaseModel):
     host: str = "127.0.0.1"

@@ -67,7 +67,7 @@ from ..utils.errors import (
     WorkflowWriteError,
 )
 from ..utils.paths import CONFIG_DIR, ensure_dir, is_plain_filename, is_within
-from .config import Settings, load_settings, save_settings
+from .config import Settings, is_loopback_host, load_settings, save_settings
 from .signing import sign_path
 
 ENGINE_VERSION = "0.1.0"
@@ -1430,6 +1430,38 @@ class BrowserAgentEngine:
             if field != "default_timeout" and int(value) < minimum:
                 raise ValueError(message)
 
+        # 监听与远程访问：先按「改完之后」的有效值校验，避免存下无法启动的配置
+        server = self.settings.server
+        cur_host = (server.host or "").strip()
+        new_host = cur_host
+        if payload.get("server_host") is not None:
+            new_host = str(payload["server_host"]).strip()
+            if not new_host:
+                raise ValueError("监听地址不能为空；仅本机访问请填 127.0.0.1")
+            if "://" in new_host or "/" in new_host or any(ch.isspace() for ch in new_host):
+                raise ValueError(
+                    "监听地址只填 IP 或主机名（如 127.0.0.1、0.0.0.0），不要带 http://、端口或路径"
+                )
+        new_port = server.port
+        if payload.get("server_port") is not None:
+            new_port = int(payload["server_port"])
+            if not 1 <= new_port <= 65535:
+                raise ValueError("server_port 必须在 1-65535 之间")
+        new_allow_remote = server.allow_remote
+        if payload.get("allow_remote") is not None:
+            new_allow_remote = bool(payload["allow_remote"])
+        new_token = server.auth_token
+        token = payload.get("auth_token")
+        if token is not None and token != "***":
+            new_token = str(token).strip()
+        if not is_loopback_host(new_host):
+            if not new_allow_remote:
+                raise ValueError(
+                    f"监听地址 {new_host} 不是本机回环地址：请同时开启「允许远程访问」"
+                )
+            if not new_token:
+                raise ValueError(f"对外监听 {new_host} 必须先配置访问令牌（请先保存访问令牌）")
+
         if payload.get("max_concurrent_profiles") is not None:
             if not self.scheduler.set_max_concurrency(int(payload["max_concurrent_profiles"])):
                 raise TaskStateError("-", "存在运行中或排队任务，请等待空闲后再调整并发上限")
@@ -1484,28 +1516,26 @@ class BrowserAgentEngine:
             changed.append("storage.log_retention_days")
             requires_restart.append("storage.log_retention_days（已保存，重启后生效）")
 
-        # 监听地址：写入配置但必须重启才生效，不能只回一句"需重启"
-        if payload.get("server_host"):
-            self.settings.server.host = str(payload["server_host"]).strip()
+        # 监听地址 / 端口 / 远程开关 / 令牌：写入配置但必须重启才生效；
+        # 只有值确实变化时才标记，避免每次保存都提示「需要重启」
+        if new_host != cur_host:
+            server.host = new_host
             changed.append("server.host")
             requires_restart.append("server.host（已保存，重启后生效）")
-        if payload.get("server_port") is not None:
-            port = int(payload["server_port"])
-            if not 1 <= port <= 65535:
-                raise ValueError("server_port 必须在 1-65535 之间")
-            self.settings.server.port = port
+        if new_port != server.port:
+            server.port = new_port
             changed.append("server.port")
             requires_restart.append("server.port（已保存，重启后生效）")
-
-        token = payload.get("auth_token")
-        if token is not None and token != "***":
-            new_token = str(token).strip()
-            if new_token != self.settings.server.auth_token:
-                self.settings.server.auth_token = new_token
-                changed.append("server.auth_token")
-                # 只写配置，不动运行时令牌：签名密钥与鉴权中间件都还是启动时的值
-                requires_restart.append("server.auth_token（已保存，重启后生效）")
-                self._log.info("访问令牌已写入配置，运行时继续使用启动时的令牌")
+        if new_allow_remote != server.allow_remote:
+            server.allow_remote = new_allow_remote
+            changed.append("server.allow_remote")
+            requires_restart.append("server.allow_remote（已保存，重启后生效）")
+        if new_token != server.auth_token:
+            # 只写配置，不动运行时令牌：签名密钥与鉴权中间件都还是启动时的值
+            server.auth_token = new_token
+            changed.append("server.auth_token")
+            requires_restart.append("server.auth_token（已保存，重启后生效）")
+            self._log.info("访问令牌已写入配置，运行时继续使用启动时的令牌")
 
         write_enabled = payload.get("workflow_write_enabled")
         if write_enabled is not None and bool(write_enabled) != self.settings.workflow.write_enabled:

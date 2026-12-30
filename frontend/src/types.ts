@@ -173,7 +173,13 @@ export interface SystemStatus {
 }
 
 export interface AppSettings {
-  server: { host: string; port: number; auth_token?: string; auth_token_set?: boolean };
+  server: {
+    host: string;
+    port: number;
+    allow_remote: boolean;
+    auth_token?: string;
+    auth_token_set?: boolean;
+  };
   runtime?: { host: string; port: number; source: 'cli' | 'config' };
   scheduler: {
     max_concurrent_profiles: number;
@@ -204,6 +210,7 @@ export interface AppSettings {
 export interface UpdateSettingsResult {
   settings: AppSettings;
   applied: string[];
+  changed: string[];
   requires_restart: string[];
 }
 
